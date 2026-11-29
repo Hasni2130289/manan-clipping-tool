@@ -650,17 +650,46 @@ const API_BASE_URL = "";
     refreshCurrentJob();
   }
 
-  async function refreshCurrentJob() {
+  // Polls the lightweight /status endpoint (status/progress/message
+  // only) while a job runs; the full detail — transcript, highlights,
+  // clips — is fetched only when it can have changed: the first view
+  // of a job, a status change into a terminal state (ready/done/error),
+  // or when forceFull is passed (e.g. after deleting a clip, which
+  // changes clips[] without changing the status). Polling the full
+  // detail every 2 s used to re-send the whole word-level transcript
+  // on every poll.
+  async function refreshCurrentJob(forceFull) {
     if (!currentJobId) { return; }
-    var job;
+    var summary;
     try {
-      job = await fetchJson('/api/jobs/' + encodeURIComponent(currentJobId));
+      summary = await fetchJson('/api/jobs/' + encodeURIComponent(currentJobId) + '/status');
     } catch (err) {
       setText(progressMessage, 'Could not refresh job: ' + err.message);
       return;
     }
     var prevStatus = currentJob ? currentJob.status : null;
-    currentJob = job;
+    var terminal = summary.status === 'ready' || summary.status === 'done' || summary.status === 'error';
+    if (forceFull || !currentJob || currentJob.id !== currentJobId ||
+        (terminal && prevStatus !== summary.status)) {
+      // Full fetch: first view of this job, it just reached a state
+      // where the heavy fields changed, or the caller asked for it.
+      try {
+        currentJob = await fetchJson('/api/jobs/' + encodeURIComponent(currentJobId));
+      } catch (err) {
+        setText(progressMessage, 'Could not refresh job: ' + err.message);
+        return;
+      }
+    } else {
+      // Light update: merge the fresh status fields into the detail
+      // already loaded, so the progress bar stays live without
+      // re-fetching the transcript.
+      currentJob.status = summary.status;
+      currentJob.progress = summary.progress;
+      currentJob.message = summary.message;
+      currentJob.title = summary.title;
+      currentJob.duration = summary.duration;
+    }
+    var job = currentJob;
     renderJob(job);
     // A render just finished and History is open: refresh it so the
     // new clip shows there too.
@@ -1154,7 +1183,7 @@ const API_BASE_URL = "";
         deleteBtn.disabled = true;
         try {
           await fetchJson('/api/clips/' + encodeURIComponent(clip.id), { method: 'DELETE' });
-          await refreshCurrentJob();
+          await refreshCurrentJob(true);
           if (historyLoaded && !historyBody.classList.contains('hidden')) {
             loadHistory();
           }
@@ -1247,7 +1276,7 @@ const API_BASE_URL = "";
         try {
           await fetchJson('/api/clips/' + encodeURIComponent(clip.id), { method: 'DELETE' });
           await loadHistory();
-          if (currentJobId) { await refreshCurrentJob(); }
+          if (currentJobId) { await refreshCurrentJob(true); }
         } catch (err) {
           setText(renderError, 'Could not delete clip: ' + err.message);
           deleteBtn.disabled = false;

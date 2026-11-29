@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+import threading
 
 
 class TranscriptionUnavailable(RuntimeError):
@@ -21,6 +22,31 @@ _NO_WHISPER_MESSAGE = (
     "Transcription is unavailable on this install — no Whisper "
     "package (faster-whisper or openai-whisper) is installed."
 )
+
+# faster-whisper model cache: loading the tiny model costs ~150-300 MB
+# of RAM and seconds of startup (plus a download on a fresh container).
+# The old code created a fresh WhisperModel on EVERY transcribe call,
+# so two overlapping jobs each held a full model in memory — one of
+# the OOM causes. Load it once per process and reuse it: the server
+# only runs one heavy job at a time, so there is no concurrent use.
+# The model name is part of the key, so a different WHISPER_MODEL
+# still loads its own model.
+_faster_whisper_model = None
+_faster_whisper_model_name: str | None = None
+_faster_whisper_model_lock = threading.Lock()
+
+
+def _get_faster_whisper_model(model: str):
+    """Return the cached faster-whisper model, loading it on first use."""
+    global _faster_whisper_model, _faster_whisper_model_name
+    if _faster_whisper_model is None or _faster_whisper_model_name != model:
+        with _faster_whisper_model_lock:
+            if _faster_whisper_model is None or _faster_whisper_model_name != model:
+                from faster_whisper import WhisperModel
+
+                _faster_whisper_model = WhisperModel(model, device="cpu", compute_type="int8")
+                _faster_whisper_model_name = model
+    return _faster_whisper_model
 
 
 def _extract_audio_16k(source_path: str, wav_path: str) -> None:
@@ -45,9 +71,7 @@ def _extract_audio_16k(source_path: str, wav_path: str) -> None:
 
 
 def _transcribe_faster_whisper(wav_path: str, model: str) -> list[dict]:
-    from faster_whisper import WhisperModel
-
-    whisper_model = WhisperModel(model, device="cpu", compute_type="int8")
+    whisper_model = _get_faster_whisper_model(model)
     segments_iter, _info = whisper_model.transcribe(wav_path, word_timestamps=True)
     segments: list[dict] = []
     for seg in segments_iter:

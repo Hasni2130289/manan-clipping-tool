@@ -47,8 +47,10 @@ import hashlib
 import hmac
 import json
 import os
+import resource
 import secrets
 import shutil
+import threading
 import time
 import uuid
 import zipfile
@@ -78,7 +80,7 @@ from clipper.highlights import generate_clips, get_loudness_curve, suggest_highl
 from clipper.render import MAX_CLIP_SECONDS, render_clip, theme_for_index
 from clipper.transcribe import TranscriptionUnavailable, transcribe
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 
@@ -109,6 +111,59 @@ if not DOWNLOADS_DIR.is_absolute():
 DOWNLOAD_TTL_SECONDS = int(os.environ.get("DOWNLOAD_TTL_SECONDS", "600"))
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8000"))
+
+# One heavy job at a time. The 1 GB box was OOM-killed 3 times because
+# any number of transcribes/renders/downloads could overlap (Whisper
+# alone is ~150-300 MB per load). The semaphore is acquired
+# non-blocking by the endpoints that start heavy work (create_job,
+# render_job_clip, create_download); a second submission while one is
+# running gets 429 with a friendly message. The background worker
+# releases the slot in a finally when the job finishes, so a failed
+# job never holds it. (A restart also resets it — it is in-memory.)
+_HEAVY_JOB_SEMAPHORE = threading.Semaphore(1)
+_BUSY_MESSAGE = (
+    "Another job is already running — please wait for it to finish, "
+    "then try again."
+)
+
+
+def _acquire_heavy_slot() -> None:
+    """Claim the single heavy-work slot, or 429 if one is already running."""
+    if not _HEAVY_JOB_SEMAPHORE.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail=_BUSY_MESSAGE)
+
+
+def _log_memory_limit() -> None:
+    """Log the container's cgroup memory limit at startup (Railway logs).
+
+    The 1 GB limit is what the OOM kills ran into; seeing it in the
+    logs next to the health endpoint's RSS makes the next incident
+    diagnosable without guessing."""
+    limit_bytes = None
+    for path in (
+        "/sys/fs/cgroup/memory.max",
+        "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+    ):
+        try:
+            value = Path(path).read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if value and value != "max":
+            try:
+                limit_bytes = int(value)
+            except ValueError:
+                continue
+            break
+    if limit_bytes:
+        print(
+            f"[startup] cgroup memory limit: {limit_bytes / (1024 * 1024):.0f} MB",
+            flush=True,
+        )
+    else:
+        print("[startup] cgroup memory limit: unknown", flush=True)
+
+
+_log_memory_limit()
 
 app = FastAPI(title="Manan Clipping Tool", version=VERSION)
 
@@ -587,8 +642,18 @@ def _run_render(job_id: str, clip_id: str) -> None:
         # back to the full video for this clip (the old behaviour).
         fallback_note = " (section download unavailable — used the full video)"
         source_path = job_dir / "source.mp4"
-        if not source_path.exists():
-            download_video(job["url"], str(source_path), MAX_FILE_MB)
+        try:
+            if not source_path.exists():
+                download_video(job["url"], str(source_path), MAX_FILE_MB)
+        except (ValueError, RuntimeError, FileNotFoundError) as exc:
+            # The fallback download itself failed (e.g. YouTube bot
+            # check) — fail the job with a clear message instead of
+            # letting the exception escape and strand the job in
+            # "rendering" forever while the frontend polls forever.
+            clip["size"] = 0
+            _set_status(job, "error", job.get("progress", 100),
+                        f"Render failed: {exc}")
+            return
         render_source = str(source_path)
         render_start, render_end = start, end
         segments = overlapping
@@ -618,6 +683,24 @@ def _run_render(job_id: str, clip_id: str) -> None:
         clip["size"] = 0
         _set_status(job, "error", job.get("progress", 100),
                     "Render failed: something went wrong while rendering the clip.")
+
+
+# The endpoints claim the heavy-work slot (non-blocking, 429 if busy)
+# and the background workers release it when they finish — so the
+# slot is held from the moment the job is accepted until it is done,
+# and never two heavy jobs at once.
+def _run_pipeline_guarded(job_id: str) -> None:
+    try:
+        _run_pipeline(job_id)
+    finally:
+        _HEAVY_JOB_SEMAPHORE.release()
+
+
+def _run_render_guarded(job_id: str, clip_id: str) -> None:
+    try:
+        _run_render(job_id, clip_id)
+    finally:
+        _HEAVY_JOB_SEMAPHORE.release()
 
 
 # ---------------------------------------------------------------------------
@@ -665,7 +748,10 @@ class LoginRequest(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "version": VERSION}
+    # ru_maxrss is the PEAK resident set size (KiB on Linux) — the
+    # number that matters against the 1 GB cgroup limit.
+    rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    return {"status": "ok", "version": VERSION, "memory_rss_mb": round(rss_mb, 1)}
 
 
 @app.post("/api/login")
@@ -728,6 +814,7 @@ def create_job(payload: CreateJobRequest, request: Request, background_tasks: Ba
         url = validate_url(payload.url)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    _acquire_heavy_slot()
     job_id = uuid.uuid4().hex[:16]
     job: dict = {
         "id": job_id,
@@ -748,7 +835,7 @@ def create_job(payload: CreateJobRequest, request: Request, background_tasks: Ba
     }
     jobs[job_id] = job
     _save_job(job)
-    background_tasks.add_task(_run_pipeline, job_id)
+    background_tasks.add_task(_run_pipeline_guarded, job_id)
     return JSONResponse(
         status_code=201,
         content={
@@ -776,6 +863,15 @@ def get_job(job_id: str, request: Request) -> dict:
     return _job_detail(_get_job_or_404(job_id, _owner_id(request)))
 
 
+@app.get("/api/jobs/{job_id}/status")
+def get_job_status(job_id: str, request: Request) -> dict:
+    """Lightweight status poll: status/progress/message only — no
+    transcript, highlights or clips. The frontend polls this every
+    2 s while a job runs instead of the full detail (which used to
+    re-send the whole word-level transcript on every poll)."""
+    return _job_summary(_get_job_or_404(job_id, _owner_id(request)))
+
+
 @app.post("/api/jobs/{job_id}/render", status_code=201)
 def render_job_clip(
     job_id: str, payload: RenderRequest, request: Request, background_tasks: BackgroundTasks
@@ -795,6 +891,9 @@ def render_job_clip(
     if end - start > MAX_CLIP_SECONDS:
         # Clamp, don't reject: the contract allows windows over 60 s.
         end = start + MAX_CLIP_SECONDS
+    # Claim the heavy-work slot BEFORE mutating the job: a 429 must
+    # leave the job untouched (no clip record, no "rendering" state).
+    _acquire_heavy_slot()
     clip_id = uuid.uuid4().hex[:16]
     # The background + text colour rotate deterministically by clip
     # index within the job, so consecutive clips never look the same.
@@ -820,7 +919,7 @@ def render_job_clip(
     # _run_render updates this same record (size/duration) on completion.
     job["clips"].append(clip)
     _set_status(job, "rendering", 100, "Rendering clip…")
-    background_tasks.add_task(_run_render, job_id, clip_id)
+    background_tasks.add_task(_run_render_guarded, job_id, clip_id)
     return JSONResponse(status_code=201, content=dict(clip))
 
 
@@ -985,25 +1084,33 @@ def create_download(payload: DownloadRequest, request: Request) -> JSONResponse:
         )
     download_id = uuid.uuid4().hex[:16]
     work_dir = DOWNLOADS_DIR / download_id
+    # A download is heavy work too (yt-dlp + ffmpeg merge, up to
+    # 512 MB): it shares the single slot so it can never overlap a
+    # transcribe/render and OOM the box. The slot is released as soon
+    # as the download finishes; zipping + serving the file is light.
+    _acquire_heavy_slot()
     try:
-        files, title = download_files(
-            url, str(work_dir), limit, MAX_FILE_MB, MAX_DURATION,
-            quality=quality, max_size_mb=max_size_mb,
-        )
-    except ValueError as exc:
-        shutil.rmtree(work_dir, ignore_errors=True)
-        raise HTTPException(status_code=400, detail=str(exc))
-    except RuntimeError as exc:
-        # Upstream failure (bot check, login-required, age-restricted,
-        # platform blocked the download): 502, with the friendly message.
-        shutil.rmtree(work_dir, ignore_errors=True)
-        raise HTTPException(status_code=502, detail=str(exc))
-    except Exception:
-        shutil.rmtree(work_dir, ignore_errors=True)
-        raise HTTPException(
-            status_code=500,
-            detail="Something went wrong while downloading. Please try again.",
-        )
+        try:
+            files, title = download_files(
+                url, str(work_dir), limit, MAX_FILE_MB, MAX_DURATION,
+                quality=quality, max_size_mb=max_size_mb,
+            )
+        except ValueError as exc:
+            shutil.rmtree(work_dir, ignore_errors=True)
+            raise HTTPException(status_code=400, detail=str(exc))
+        except RuntimeError as exc:
+            # Upstream failure (bot check, login-required, age-restricted,
+            # platform blocked the download): 502, with the friendly message.
+            shutil.rmtree(work_dir, ignore_errors=True)
+            raise HTTPException(status_code=502, detail=str(exc))
+        except Exception:
+            shutil.rmtree(work_dir, ignore_errors=True)
+            raise HTTPException(
+                status_code=500,
+                detail="Something went wrong while downloading. Please try again.",
+            )
+    finally:
+        _HEAVY_JOB_SEMAPHORE.release()
     if not files:
         shutil.rmtree(work_dir, ignore_errors=True)
         raise HTTPException(

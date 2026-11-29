@@ -91,6 +91,13 @@ YOUTUBE_PLAYER_CLIENTS = "android"
 YOUTUBE_BOT_RETRIES = 3
 YOUTUBE_BOT_RETRY_DELAY_S = 15
 
+# Section downloads (the render path) get only ONE bot-check retry:
+# a section is one of up to 4 yt-dlp calls per render already, and
+# each retry is a 15 s sleep + a fresh attempt — 3 retries there
+# multiplied the failure cost and the time a heavy job held RAM.
+# Metadata/audio keep the full 3 (they are cheap, one-shot calls).
+YOUTUBE_BOT_RETRIES_SECTION = 1
+
 
 def format_selector(quality: str = "best", max_size_mb: float | None = None) -> str:
     """Build a yt-dlp format selector for a quality + optional size cap.
@@ -224,19 +231,22 @@ def _is_bot_check(stderr: str) -> bool:
     )
 
 
-def _run_yt_dlp(args: list[str], timeout: int, player_client: str | None = None) -> subprocess.CompletedProcess:
+def _run_yt_dlp(args: list[str], timeout: int, player_client: str | None = None,
+                bot_retries: int | None = None) -> subprocess.CompletedProcess:
     """Run yt-dlp. player_client selects the YouTube player client(s)
     (currently "android" only — see YOUTUBE_PLAYER_CLIENTS); it is
     ignored by non-YouTube extractors. A YouTube call that fails with a
-    bot-check error is retried up to YOUTUBE_BOT_RETRIES times with a
-    sleep between attempts — the challenge is often transient."""
+    bot-check error is retried up to `bot_retries` times (default
+    YOUTUBE_BOT_RETRIES) with a sleep between attempts — the challenge
+    is often transient."""
     cmd = _yt_dlp_cmd()
     if player_client:
         cmd = cmd + [
             "--extractor-args", f"youtube:player_client={player_client}",
         ]
     is_youtube = any("youtube" in a or "youtu.be" in a for a in args)
-    attempts = YOUTUBE_BOT_RETRIES + 1 if (is_youtube and player_client) else 1
+    retries = YOUTUBE_BOT_RETRIES if bot_retries is None else bot_retries
+    attempts = retries + 1 if (is_youtube and player_client) else 1
     result: subprocess.CompletedProcess | None = None
     for attempt in range(attempts):
         try:
@@ -533,6 +543,7 @@ def download_section(
         ],
         timeout=1800,
         player_client=player_client,
+        bot_retries=YOUTUBE_BOT_RETRIES_SECTION,
     )
     if result.returncode != 0:
         raise RuntimeError(_friendly_error(result.stderr, url))
