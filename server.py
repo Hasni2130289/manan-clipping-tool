@@ -77,10 +77,11 @@ from clipper.download import (
 )
 from config import BRAND_LINE, CONTACT_PHONE, CONTACT_URL, SOCIAL_LINKS, TAGLINE
 from clipper.highlights import generate_clips, get_loudness_curve, suggest_highlights
+from clipper.titles import generate_title
 from clipper.render import MAX_CLIP_SECONDS, render_clip, theme_for_index
 from clipper.transcribe import TranscriptionUnavailable, transcribe
 
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 
@@ -872,6 +873,20 @@ def get_job_status(job_id: str, request: Request) -> dict:
     return _job_summary(_get_job_or_404(job_id, _owner_id(request)))
 
 
+def _title_for_clip(job: dict, start: float, end: float) -> str:
+    """Auto-title for one clip, from the transcript inside its window.
+
+    Same window logic as _run_render: segments overlapping [start, end).
+    generate_title() never raises, so this never blocks a render.
+    """
+    text = " ".join(
+        str(seg.get("text", ""))
+        for seg in job.get("transcript", [])
+        if float(seg.get("end", 0)) > start and float(seg.get("start", 0)) < end
+    )
+    return generate_title(text)
+
+
 @app.post("/api/jobs/{job_id}/render", status_code=201)
 def render_job_clip(
     job_id: str, payload: RenderRequest, request: Request, background_tasks: BackgroundTasks
@@ -914,6 +929,11 @@ def render_job_clip(
         "duration": round(end - start, 2),
         "created_at": _now_iso(),
     }
+    # Auto-title from this clip's own transcript window (English,
+    # TikTok style). Runs here — not in generate-clips — because the
+    # user can still edit the window in the editor before rendering,
+    # so the title must match the FINAL window.
+    clip["title"] = _title_for_clip(job, start, end)
     # Append the clip record BEFORE the background render starts, so the
     # clip is visible in GET /api/jobs/{id} -> clips[] immediately, and
     # _run_render updates this same record (size/duration) on completion.
@@ -1003,6 +1023,7 @@ def list_all_clips(request: Request) -> list[dict]:
                 "start": clip.get("start"),
                 "end": clip.get("end"),
                 "hook_text": clip.get("hook_text", ""),
+                "title": clip.get("title", ""),
                 "cta_text": clip.get("cta_text", ""),
                 "captions": clip.get("captions", True),
                 "theme": clip.get("theme", ""),

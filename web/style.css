@@ -792,6 +792,9 @@ label {
 
 .clip-info p { margin: 0 0 6px; overflow-wrap: anywhere; }
 .clip-info .clip-hook { font-weight: 600; }
+.clip-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.clip-title-row .clip-title { font-weight: 700; }
+.clip-title-row .btn { flex-shrink: 0; }
 
 .clip-actions {
   display: flex;

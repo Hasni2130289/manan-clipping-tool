@@ -213,6 +213,54 @@ const API_BASE_URL = "";
     el.textContent = (text === null || text === undefined) ? '' : String(text);
   }
 
+  // Copy text to the clipboard (navigator.clipboard with a textarea
+  // fallback for older browsers / non-secure contexts). The button
+  // briefly flips to "Copied!" as confirmation.
+  function copyText(text, btn) {
+    function done() {
+      if (!btn) { return; }
+      var original = btn.getAttribute('data-label') || 'Copy title';
+      setText(btn, 'Copied!');
+      setTimeout(function () { setText(btn, original); }, 1500);
+    }
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (err) { /* ignore */ }
+      document.body.removeChild(ta);
+      done();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  // One row: a clip's auto-title in bold plus a "Copy title" button.
+  // Returns null when there is no title (older clips predate v0.2.4).
+  function titleRow(title) {
+    if (!title) { return null; }
+    var row = document.createElement('p');
+    row.className = 'clip-title-row';
+    var text = document.createElement('strong');
+    text.className = 'clip-title';
+    setText(text, title);
+    row.appendChild(text);
+    var copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn btn-small';
+    copyBtn.setAttribute('data-label', 'Copy title');
+    setText(copyBtn, 'Copy title');
+    copyBtn.addEventListener('click', function () { copyText(title, copyBtn); });
+    row.appendChild(copyBtn);
+    return row;
+  }
+
   function show(el) { el.classList.remove('hidden'); }
   function hide(el) { el.classList.add('hidden'); }
 
@@ -1141,6 +1189,8 @@ const API_BASE_URL = "";
       }
       info.appendChild(rangeP);
 
+      var title = titleRow(clip.title);
+      if (title) { info.appendChild(title); }
       if (clip.hook_text) {
         var hookP = document.createElement('p');
         hookP.className = 'clip-hook';
@@ -1241,6 +1291,9 @@ const API_BASE_URL = "";
       title.className = 'history-title';
       setText(title, clip.job_title || clip.url || 'Untitled video');
       info.appendChild(title);
+
+      var clipTitle = titleRow(clip.title);
+      if (clipTitle) { info.appendChild(clipTitle); }
 
       var meta = document.createElement('p');
       meta.className = 'muted small';
