@@ -1,6 +1,6 @@
 # Manan Clipping Tool
 
-Turn a long YouTube or Facebook video into vertical 9:16 clips (up to 60 seconds each) with captions, a hook line at the top and a call-to-action at the bottom.
+Turn a long YouTube, TikTok or Facebook video into vertical 9:16 clips (up to 60 seconds each) with captions, a hook line at the top and a call-to-action at the bottom.
 
 Paste a link → the Manan Clipping Tool downloads the video, transcribes it (Whisper), suggests the 8 most exciting 45-second windows (loudness peaks + excitement keywords + speech density), and renders any window you pick as a 1080×1920 MP4 ready for TikTok / Reels / Shorts.
 
@@ -58,7 +58,7 @@ Then open <http://localhost:8000> — the web UI is served from `web/` by the sa
 
 ### How to use it
 
-1. Paste a YouTube or Facebook video URL and submit — a job is created (`queued → downloading → transcribing → ready`).
+1. Paste a YouTube, TikTok or Facebook video URL and submit — a job is created (`queued → downloading → transcribing → ready`).
 2. When the job is `ready`, the transcript and up to 8 suggested highlights appear.
 3. Pick a highlight (or set a custom start/end, max 60 s), type a hook line and a CTA, and render. Or use **Generate clips**: set **Number of clips** (1–10) and **Clip length (seconds)** (15–60) and the tool makes exactly that many clips of that length from the best moments — each one stays editable (start/end) in the editor before you render it. If the video is too short to fit that many clips, it makes as many as fit and says so.
 4. When rendering finishes (`done`), the clip appears in the job's clip list — download it from `GET /api/clips/{clip_id}`. Every clip also gets its own short catchy English title, generated from that clip's own transcript (free Pollinations text API, with a local fallback that always works) — it shows under the clip with a Copy button, so you can paste it straight into TikTok / Facebook / YouTube.
@@ -74,7 +74,7 @@ The **Video downloader** tab is the website version of the Termux **Manan Downlo
 1. Open the **Video downloader** tab, paste a **TikTok, YouTube, Facebook or Instagram** video link. Four platform buttons at the top select a platform (with a per-platform hint); pasting any of the four links also works without tapping a button — the platform is auto-detected.
 2. Set **how many videos** (0 = all, for playlists — max 10). For a single video the number does not matter.
 3. Pick a **Quality / Resolution** (Best up to 1080p, 1080p, 720p, 480p or 360p) and optionally a **Max size (MB)** — blank means no cap. If no format fits the size cap at that quality, the download fails with a clear message instead of a generic error.
-4. Press **Download**. The server fetches the complete video at the chosen quality and the file downloads in your browser.
+4. Press **Download**. The server fetches the complete video at the chosen quality and the file downloads in your browser. A downloaded YouTube, TikTok or Facebook video is also registered as a clipping job, so it shows up under **Previous videos** and can be clipped from there (the clip pipeline starts automatically); the download result offers a **Clip this video** button that opens it. Playlists (zip) and Instagram downloads are download-only — they do not become clipping jobs.
 
 What you get back: one MP4 file (named after the video title). A playlist comes back as a single zip file with up to 10 videos. The download link is one-time and expires after 10 minutes — save the file right away; the server deletes it after it is served once (or when it expires).
 
@@ -109,12 +109,12 @@ Auth is token-based: log in once, then send the token as `Authorization: Bearer 
 | `GET` | `/api/clips` | Every finished clip across all jobs, newest first (the History view) — `[{"id","job_id","job_title","url","start","end","hook_text","title","cta_text","filename","size","duration","created_at"}]` (token required) |
 | `GET` | `/api/clips/{clip_id}` | Download the rendered MP4 (public — clip IDs are unguessable UUIDs, and `<video>` previews / download links cannot send an auth header cross-origin; the jobs API stays token-gated so clips cannot be listed or discovered without the password) |
 | `DELETE` | `/api/clips/{clip_id}` | Delete a clip → `{"deleted": true}` (token required) |
-| `POST` | `/api/download` `{"url": "...", "limit": 0, "quality": "best", "max_size_mb": null}` | Download a video (token required) → `201 {"id","download_url","filename","size","content_type","platform","items","expires_in"}`; `limit` is the playlist quantity (0 = all, max 10); a playlist comes back as a zip. `quality` is `best`/`1080`/`720`/`480`/`360`; `max_size_mb` caps each format's size (blank = no cap) — if no format fits the cap at that quality the error says so. `400` for invalid URLs/quantity/quality/size, `502` when the platform blocks the download |
+| `POST` | `/api/download` `{"url": "...", "limit": 0, "quality": "best", "max_size_mb": null}` | Download a video (token required) → `201 {"id","download_url","filename","size","content_type","platform","items","expires_in","job_id"}`; `limit` is the playlist quantity (0 = all, max 10); a playlist comes back as a zip. `quality` is `best`/`1080`/`720`/`480`/`360`; `max_size_mb` caps each format's size (blank = no cap) — if no format fits the cap at that quality the error says so. `400` for invalid URLs/quantity/quality/size, `502` when the platform blocks the download. `job_id` is the clipping job registered for a single YouTube/TikTok/Facebook download (null for playlists and Instagram) — the video then also appears under Previous videos. |
 | `GET` | `/api/downloads/{download_id}` | Download the file from `POST /api/download` (public — one-time, unguessable UUID, expires after 10 minutes; the file is deleted after it is served) |
 
 Unauthenticated calls to a token-gated endpoint return `401 {"detail": "Authentication required."}`. Static files (`/`, `/app.js`, `/style.css`, `/assets/logo.jpg`, `/login`) are public; the app shell is useless without the API.
 
-Only these hosts are accepted: `youtube.com`, `www.youtube.com`, `m.youtube.com`, `youtu.be`, `facebook.com`, `www.facebook.com`, `fb.watch`, `www.fb.watch`. Anything else is rejected with `400`. The Video Downloader additionally accepts TikTok (`tiktok.com`, `www.tiktok.com`, `m.tiktok.com`, `vt.tiktok.com`, `vm.tiktok.com`) and Instagram (`instagram.com`, `www.instagram.com`).
+Only these hosts are accepted for clipping: `youtube.com`, `www.youtube.com`, `m.youtube.com`, `youtu.be`, `tiktok.com`, `www.tiktok.com`, `m.tiktok.com`, `vt.tiktok.com`, `vm.tiktok.com`, `facebook.com`, `www.facebook.com`, `fb.watch`, `www.fb.watch`. Anything else is rejected with `400`. The Video Downloader additionally accepts Instagram (`instagram.com`, `www.instagram.com`).
 
 ---
 
@@ -262,7 +262,7 @@ If you prefer hosting it yourself instead of Render: in Hostinger hPanel → **V
 - **YouTube usually works for public videos**, but age-restricted, login-required, private, or bot-blocked videos can fail. If YouTube shows a bot check, the job fails with a clear message ("YouTube blocked this request (bot check)") — there is no workaround in the MVP; try a different video or try again later.
 - **Facebook only sometimes works for public videos and breaks often.** Facebook changes its video delivery frequently, so a link that works today may fail tomorrow. Private videos, groups-only videos and anything needing login will not download.
 - **Livestreams:** live capture while a stream is running is out of scope for the MVP. For livestreams, use the VOD link after the stream ends.
-- **Only YouTube and Facebook links are accepted for clipping.** Any other host is rejected with `400`. The Video Downloader additionally accepts TikTok and Instagram links.
+- **Only YouTube, TikTok and Facebook links are accepted for clipping.** Any other host is rejected with `400`. The Video Downloader additionally accepts Instagram links (download-only).
 - Transcription is English-optimised in the highlight keywords, but Whisper itself transcribes many languages; highlight scoring still works, keyword hits are just rarer for non-English speech.
 - If no Whisper package is installed, transcription is skipped: the job still becomes `ready` with the message "Transcription is unavailable on this install — you can still render clips with manual hook text and no captions." Rendering without a transcript produces a clip with hook + CTA only.
 

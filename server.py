@@ -81,7 +81,7 @@ from clipper.titles import generate_title
 from clipper.render import MAX_CLIP_SECONDS, render_clip, theme_for_index
 from clipper.transcribe import TranscriptionUnavailable, transcribe
 
-VERSION = "0.2.4"
+VERSION = "0.2.5"
 BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 
@@ -809,18 +809,17 @@ def login_page() -> Response:
     )
 
 
-@app.post("/api/jobs", status_code=201)
-def create_job(payload: CreateJobRequest, request: Request, background_tasks: BackgroundTasks) -> JSONResponse:
-    try:
-        url = validate_url(payload.url)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    _acquire_heavy_slot()
-    job_id = uuid.uuid4().hex[:16]
-    job: dict = {
-        "id": job_id,
+def _new_job(url: str, title: str | None, owner: str | None) -> dict:
+    """A fresh job record, exactly as POST /api/jobs creates one.
+
+    Shared by create_job and create_download, so a video downloaded
+    in the Video Downloader tab gets the same record as one fetched
+    in the Clipping tab.
+    """
+    return {
+        "id": uuid.uuid4().hex[:16],
         "url": url,
-        "title": None,
+        "title": title,
         "duration": None,
         "thumbnail": None,
         "status": "queued",
@@ -829,11 +828,22 @@ def create_job(payload: CreateJobRequest, request: Request, background_tasks: Ba
         "created_at": _now_iso(),
         # Per-login-session owner: this job (and its clips) is only
         # ever listed for the session that created it.
-        "owner": _owner_id(request),
+        "owner": owner,
         "transcript": [],
         "highlights": [],
         "clips": [],
     }
+
+
+@app.post("/api/jobs", status_code=201)
+def create_job(payload: CreateJobRequest, request: Request, background_tasks: BackgroundTasks) -> JSONResponse:
+    try:
+        url = validate_url(payload.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    _acquire_heavy_slot()
+    job = _new_job(url, None, _owner_id(request))
+    job_id = job["id"]
     jobs[job_id] = job
     _save_job(job)
     background_tasks.add_task(_run_pipeline_guarded, job_id)
@@ -1079,7 +1089,7 @@ def delete_clip(clip_id: str, request: Request) -> dict:
 # it waits. One download = one file (a playlist becomes a zip).
 # ---------------------------------------------------------------------------
 @app.post("/api/download", status_code=201)
-def create_download(payload: DownloadRequest, request: Request) -> JSONResponse:
+def create_download(payload: DownloadRequest, request: Request, background_tasks: BackgroundTasks) -> JSONResponse:
     _sweep_expired_downloads()
     try:
         url = validate_download_url(payload.url)
@@ -1109,7 +1119,12 @@ def create_download(payload: DownloadRequest, request: Request) -> JSONResponse:
     # 512 MB): it shares the single slot so it can never overlap a
     # transcribe/render and OOM the box. The slot is released as soon
     # as the download finishes; zipping + serving the file is light.
+    # EXCEPTION: when the download also registers a clipping job (see
+    # below), the slot transfers to that job's pipeline instead — the
+    # pipeline's finally releases it, so it is never released twice.
     _acquire_heavy_slot()
+    slot_transferred = False
+    clip_job_id: str | None = None
     try:
         try:
             files, title = download_files(
@@ -1130,8 +1145,33 @@ def create_download(payload: DownloadRequest, request: Request) -> JSONResponse:
                 status_code=500,
                 detail="Something went wrong while downloading. Please try again.",
             )
+        # A downloaded video the clipper accepts (YouTube / TikTok /
+        # Facebook — single video, not a playlist zip and not Instagram)
+        # is also registered as a clipping job, so it shows up under
+        # "Previous videos" and can be clipped from there. The clip
+        # pipeline starts right away, exactly as if the link had been
+        # pasted in the Clipping tab. Registering the job must never
+        # break the download itself, so any failure here is swallowed
+        # and the download still succeeds (with job_id null).
+        if len(files) == 1:
+            try:
+                validate_url(url)
+            except ValueError:
+                pass  # Instagram etc.: download-only, no job.
+            else:
+                try:
+                    job = _new_job(url, title, _owner_id(request))
+                    clip_job_id = job["id"]
+                    jobs[clip_job_id] = job
+                    _save_job(job)
+                except Exception:
+                    clip_job_id = None
+                else:
+                    background_tasks.add_task(_run_pipeline_guarded, clip_job_id)
+                    slot_transferred = True
     finally:
-        _HEAVY_JOB_SEMAPHORE.release()
+        if not slot_transferred:
+            _HEAVY_JOB_SEMAPHORE.release()
     if not files:
         shutil.rmtree(work_dir, ignore_errors=True)
         raise HTTPException(
@@ -1196,6 +1236,11 @@ def create_download(payload: DownloadRequest, request: Request) -> JSONResponse:
             "platform": platform_for_url(url),
             "items": len(files),
             "expires_in": DOWNLOAD_TTL_SECONDS,
+            # The clipping job registered for this download (None for
+            # playlists and for Instagram, which the clipper does not
+            # accept). The frontend offers a "Clip this video" button
+            # when it is set.
+            "job_id": clip_job_id,
         },
     )
 

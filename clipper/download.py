@@ -1,9 +1,9 @@
 """URL validation, metadata fetching and video download via yt-dlp.
 
-The clipper only accepts YouTube and Facebook hosts. The Video
-Downloader accepts those PLUS TikTok and Instagram (see
-DOWNLOAD_ALLOWED_HOSTS). All yt-dlp failures are translated into short,
-human-readable messages — tracebacks are never surfaced to API callers.
+The clipper accepts YouTube, TikTok and Facebook hosts. The Video
+Downloader accepts those PLUS Instagram (see DOWNLOAD_ALLOWED_HOSTS).
+All yt-dlp failures are translated into short, human-readable messages
+— tracebacks are never surfaced to API callers.
 """
 
 from __future__ import annotations
@@ -21,24 +21,24 @@ ALLOWED_HOSTS = {
     "www.youtube.com",
     "m.youtube.com",
     "youtu.be",
+    "tiktok.com",
+    "www.tiktok.com",
+    "m.tiktok.com",
+    "vt.tiktok.com",
+    "vm.tiktok.com",
     "facebook.com",
     "www.facebook.com",
     "fb.watch",
     "www.fb.watch",
 }
 
-# The Video Downloader accepts the same hosts as the clipper PLUS TikTok
-# and Instagram (the Termux Manan Downloader's menu is TikTok / Facebook
+# The Video Downloader accepts the same hosts as the clipper PLUS
+# Instagram (the Termux Manan Downloader's menu is TikTok / Facebook
 # / YouTube Shorts; Instagram was added as a fourth platform). The
-# clipper's ALLOWED_HOSTS is intentionally unchanged — Instagram links
-# are downloader-only, because clipping Instagram links is not part of
-# the clipper's job flow.
+# clipper's ALLOWED_HOSTS is intentionally Instagram-free — Instagram
+# links are downloader-only, because clipping Instagram links is not
+# part of the clipper's job flow.
 DOWNLOAD_ALLOWED_HOSTS = ALLOWED_HOSTS | {
-    "tiktok.com",
-    "www.tiktok.com",
-    "m.tiktok.com",
-    "vt.tiktok.com",
-    "vm.tiktok.com",
     "instagram.com",
     "www.instagram.com",
 }
@@ -144,8 +144,8 @@ def validate_url(url: str) -> str:
     host = (parsed.netloc or "").lower().split(":")[0]
     if host not in ALLOWED_HOSTS:
         raise ValueError(
-            "Only YouTube and Facebook video links are supported "
-            "(youtube.com, youtu.be, facebook.com, fb.watch)."
+            "Only YouTube, TikTok and Facebook video links are supported "
+            "(youtube.com, youtu.be, tiktok.com, facebook.com, fb.watch)."
         )
     if not parsed.path or parsed.path in ("/",):
         raise ValueError("That link does not point to a video.")
@@ -173,7 +173,7 @@ def _friendly_error(stderr: str, url: str) -> str:
         # "needs login" message.
         return "This Instagram post needs login or is private — only public posts and reels can be downloaded."
     if "tiktok" in url.lower() and ("unsupported url" in text or "unable to" in text):
-        return "TikTok blocked this download — TikTok restricts most downloads. Try a YouTube or Facebook link instead."
+        return "TikTok blocked this download — TikTok restricts most downloads. Try a different video link."
     if "private" in text:
         return "This video is private."
     if "login" in text or "log in" in text or "cookies" in text or "sign in" in text:

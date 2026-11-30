@@ -67,6 +67,7 @@
         <h2 id="what-to-know-heading">What to know</h2>
         <ul>
           <li>YouTube usually works for public videos, but age-restricted, login-required or bot-blocked videos can fail.</li>
+          <li>TikTok usually works, but some links are blocked — try another platform's link instead.</li>
           <li>Facebook only sometimes works for public videos and breaks often.</li>
           <li>For livestreams, paste the VOD link after the stream ends. Live capture is not supported in this version.</li>
         </ul>
@@ -78,11 +79,11 @@
         <h2 id="fetch-heading">Fetch a video</h2>
         <form id="fetch-form" class="url-form" novalidate>
           <label class="hidden" for="video-url">Video link</label>
-          <input type="url" id="video-url" name="url" placeholder="https://www.youtube.com/watch?v=... or https://www.facebook.com/..." autocomplete="off" spellcheck="false" enterkeyhint="go" required>
+          <input type="url" id="video-url" name="url" placeholder="https://www.youtube.com/watch?v=... or https://www.tiktok.com/@user/video/..." autocomplete="off" spellcheck="false" enterkeyhint="go" required>
           <button type="submit" class="btn" id="fetch-btn">Fetch video</button>
         </form>
         <p id="fetch-error" class="error" role="alert" aria-live="polite"></p>
-        <p class="hint">Supported sites: youtube.com, youtu.be, facebook.com, fb.watch</p>
+        <p class="hint">Supported sites: youtube.com, youtu.be, tiktok.com, facebook.com, fb.watch</p>
       </section>
 
       <!-- Previous jobs -->
@@ -281,6 +282,7 @@
           <p class="muted small" id="download-meta"></p>
           <p class="muted small">Your download has started. The link works once and expires in 10 minutes &mdash; save the file now.</p>
           <p><a id="download-link" href="#">Download file</a></p>
+          <p id="download-clip" class="hidden"><button type="button" class="btn" id="download-clip-btn">Clip this video</button></p>
         </div>
       </section>
       </div><!-- /#downloader-view -->

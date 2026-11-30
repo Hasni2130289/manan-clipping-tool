@@ -31,16 +31,16 @@ const API_BASE_URL = "";
   // for instant feedback before the request is sent.
   var SUPPORTED_HOSTS = [
     'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be',
+    'tiktok.com', 'www.tiktok.com', 'm.tiktok.com',
+    'vt.tiktok.com', 'vm.tiktok.com',
     'facebook.com', 'www.facebook.com', 'm.facebook.com',
     'fb.watch', 'www.fb.watch'
   ];
 
-  // Hosts the downloader accepts: the clipper's hosts PLUS TikTok
-  // and Instagram. (The Termux Manan Downloader's menu is TikTok /
-  // Facebook / YouTube Shorts; Instagram is the fourth platform.)
+  // Hosts the downloader accepts: the clipper's hosts PLUS Instagram.
+  // (The Termux Manan Downloader's menu is TikTok / Facebook /
+  // YouTube Shorts; Instagram is the fourth platform.)
   var DOWNLOAD_SUPPORTED_HOSTS = SUPPORTED_HOSTS.concat([
-    'tiktok.com', 'www.tiktok.com', 'm.tiktok.com',
-    'vt.tiktok.com', 'vm.tiktok.com',
     'instagram.com', 'www.instagram.com'
   ]);
   var MAX_DOWNLOAD_ITEMS = 10;
@@ -153,6 +153,8 @@ const API_BASE_URL = "";
   var downloadFilename = document.getElementById('download-filename');
   var downloadMeta = document.getElementById('download-meta');
   var downloadLink = document.getElementById('download-link');
+  var downloadClip = document.getElementById('download-clip');
+  var downloadClipBtn = document.getElementById('download-clip-btn');
 
   var socialLinksSection = document.getElementById('social-links');
   var socialBrandLine = document.getElementById('social-brand-line');
@@ -1440,6 +1442,15 @@ const API_BASE_URL = "";
     return DOWNLOAD_SUPPORTED_HOSTS.indexOf(parsed.hostname.toLowerCase()) !== -1;
   }
 
+  // "Clip this video" after a download: switch to the Clipping tab and
+  // open the job the download registered (see POST /api/download).
+  downloadClipBtn.addEventListener('click', function () {
+    var jobId = downloadClipBtn.getAttribute('data-job-id');
+    if (!jobId) { return; }
+    switchTab('clipper');
+    openJob(jobId);
+  });
+
   downloadForm.addEventListener('submit', async function (event) {
     event.preventDefault();
     var url = downloadUrlInput.value.trim();
@@ -1467,6 +1478,7 @@ const API_BASE_URL = "";
     setText(downloadError, '');
     setText(downloadStatus, 'Downloading… this can take a while for a long video.');
     hide(downloadResult);
+    hide(downloadClip);
     downloadBtn.disabled = true;
     setText(downloadBtn, 'Downloading…');
     try {
@@ -1486,6 +1498,17 @@ const API_BASE_URL = "";
       downloadLink.href = apiUrl(data.download_url);
       downloadLink.setAttribute('download', data.filename || 'video.mp4');
       show(downloadResult);
+      // A downloaded video the clipper accepts (YouTube / TikTok /
+      // Facebook, single video) is also registered as a clipping job,
+      // so it shows up under "Previous videos" — offer to open it
+      // straight from here, and refresh that list.
+      if (data.job_id) {
+        downloadClipBtn.setAttribute('data-job-id', data.job_id);
+        show(downloadClip);
+        loadPreviousJobs();
+      } else {
+        hide(downloadClip);
+      }
       // Start the browser download. The link is public (no token needed)
       // and one-time: it is deleted after it is served.
       var anchor = document.createElement('a');
@@ -1524,7 +1547,7 @@ const API_BASE_URL = "";
       return;
     }
     if (!isSupportedVideoUrl(url)) {
-      setText(fetchError, 'That doesn’t look like a YouTube or Facebook video link. Paste a link from youtube.com, youtu.be, facebook.com or fb.watch.');
+      setText(fetchError, 'That doesn’t look like a YouTube, TikTok or Facebook video link. Paste a link from youtube.com, youtu.be, tiktok.com, facebook.com or fb.watch.');
       return;
     }
     setText(fetchError, '');
