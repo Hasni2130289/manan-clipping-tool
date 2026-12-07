@@ -3,24 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light">
   <title>Log in — Manan Clipping Tool</title>
   <meta name="description" content="Log in to Manan Clipping Tool.">
   <link rel="icon" href="/assets/logo.jpg" type="image/jpeg">
   <style>
     :root {
-      --bg: #050507;
-      --card: #121218;
-      --border: rgba(255, 255, 255, 0.09);
-      --text: #f5f5f4;
-      --muted: #a1a1aa;
-      --muted-2: #71717a;
-      --accent: #f97316;
-      --accent-2: #fbbf24;
-      --accent-grad: linear-gradient(135deg, #f97316 0%, #f59e0b 55%, #fbbf24 100%);
-      --accent-glow: 0 10px 28px rgba(249, 115, 22, 0.35);
-      --error: #f87171;
-      --radius: 20px;
+      --bg: #eef7e6;
+      --bg-soft: #f4faf0;
+      --card: #ffffff;
+      --card-hover: #e9f4df;
+      --border: rgba(46, 125, 50, 0.18);
+      --border-soft: rgba(46, 125, 50, 0.10);
+      --text: #1c2b1e;
+      --muted: #4c6350;
+      --muted-2: #6f8272;
+      --accent: #43a047;
+      --accent-2: #2e7d32;
+      --accent-grad: linear-gradient(135deg, #43a047 0%, #66bb6a 55%, #2e7d32 100%);
+      --accent-hover: #388e3c;
+      --accent-text: #ffffff;
+      --accent-glow: 0 10px 28px rgba(67, 160, 71, 0.35);
+      --error: #dc2626;
+      --radius: 18px;
     }
 
     * { box-sizing: border-box; }
@@ -35,11 +40,8 @@
       justify-content: center;
       padding: 24px 16px;
       background-color: var(--bg);
-      background-image:
-        radial-gradient(640px 320px at 50% -8%, rgba(249, 115, 22, 0.13), transparent 70%),
-        linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
-      background-size: auto, 48px 48px, 48px 48px;
+      background-image: linear-gradient(180deg, #ddf4cf 0%, #bfe8a8 45%, #83c980 100%);
+      background-size: auto;
       background-attachment: fixed;
       color: var(--text);
       font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -69,7 +71,7 @@
       object-fit: cover;
       border-radius: 24px;
       border: 1px solid var(--border);
-      background: #000;
+      background: #ffffff;
     }
 
     h1 {
@@ -80,7 +82,7 @@
       letter-spacing: -0.02em;
     }
 
-    /* Gradient text for the key word in the heading (orange → gold). */
+    /* Gradient text for the key word in the heading (green). */
     .grad-text {
       background: var(--accent-grad);
       -webkit-background-clip: text;
@@ -138,7 +140,7 @@
       width: 100%;
       margin-top: 18px;
       background: var(--accent-grad);
-      color: #221100;
+      color: var(--accent-text);
       border: 1px solid transparent;
       border-radius: 12px;
       padding: 12px 18px;
@@ -153,7 +155,7 @@
     .btn:hover:not(:disabled) {
       filter: brightness(1.07);
       transform: translateY(-1px);
-      box-shadow: 0 14px 32px rgba(249, 115, 22, 0.45);
+      box-shadow: 0 14px 32px rgba(67, 160, 71, 0.45);
     }
     .btn:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; transform: none; }
@@ -249,9 +251,9 @@
     .social-links-list a:focus-visible,
     .social-contact a:hover,
     .social-contact a:focus-visible {
-      color: #ffffff;
+      color: var(--accent-2);
       border-color: var(--accent);
-      background: rgba(249, 115, 22, 0.12);
+      background: rgba(67, 160, 71, 0.12);
       outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
