@@ -63,10 +63,23 @@ FORMAT_SELECTOR = (
 # up to 1080p.
 QUALITY_HEIGHTS = {"best": 1080, "1080": 1080, "720": 720, "480": 480, "360": 360}
 
-# YouTube player client: the android client ALONE, and NOTHING skipped.
-# Tested 25 Nov 2026 (yt-dlp 2026.11.23, datacenter IP): android-only
-# with no player_skip succeeded 4/4 — metadata + a full 270 s download
-# of https://youtu.be/hRGzfqYAgbo — while every other combination failed:
+# YouTube player client: yt-dlp's own current DEFAULT set (pass the
+# literal word "default" — do NOT pin a single client).
+# History:
+# * 25 Nov 2026 (yt-dlp 2026.11.23, datacenter IP): android-only
+#   passed 4/4 — metadata + a full 270 s download — while every other
+#   combination failed (see the old notes below). So android was pinned.
+# * 8 Dec 2026 (yt-dlp 2026.12.6, same Railway IP): android is now
+#   bot-checked on EVERY attempt (verified live: fetch_metadata fails
+#   with "YouTube blocked this request (bot check)" after all retries).
+#   YouTube clamps clients down one at a time, and a pinned client
+#   that worked last month can be the clamped one today. yt-dlp's
+#   maintained default set (tv_samsung + visionos in 2026.11.23+)
+#   is the better bet now — it moves with yt-dlp's own releases.
+#   If "default" also fails, the block is IP-level (Railway's range
+#   is flagged): the remaining fixes are a residential proxy, YouTube
+#   cookies, or waiting for the flag to lift — none of them free.
+# The old android-only notes, kept for the record:
 #   * "android,ios,tv_embedded" + player_skip=webpage (the 0.2.1 fix):
 #     FAILED — the live tool hit the bot check on Railway with it, and
 #     the tool's own fetch_metadata failed with it locally too.
@@ -81,7 +94,7 @@ QUALITY_HEIGHTS = {"best": 1080, "1080": 1080, "720": 720, "480": 480, "360": 36
 #     Dockerfile stays Node-free.
 # The flags are ignored by non-YouTube extractors, so every call passes
 # them.
-YOUTUBE_PLAYER_CLIENTS = "android"
+YOUTUBE_PLAYER_CLIENTS = "default"
 
 # A YouTube call that fails with a bot-check error is retried this many
 # extra times after a sleep — the challenge is often transient (a fresh
@@ -234,8 +247,8 @@ def _is_bot_check(stderr: str) -> bool:
 def _run_yt_dlp(args: list[str], timeout: int, player_client: str | None = None,
                 bot_retries: int | None = None) -> subprocess.CompletedProcess:
     """Run yt-dlp. player_client selects the YouTube player client(s)
-    (currently "android" only — see YOUTUBE_PLAYER_CLIENTS); it is
-    ignored by non-YouTube extractors. A YouTube call that fails with a
+    (currently "default" — yt-dlp's own maintained set, see
+    YOUTUBE_PLAYER_CLIENTS); it is ignored by non-YouTube extractors. A YouTube call that fails with a
     bot-check error is retried up to `bot_retries` times (default
     YOUTUBE_BOT_RETRIES) with a sleep between attempts — the challenge
     is often transient."""
