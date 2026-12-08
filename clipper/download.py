@@ -244,6 +244,22 @@ def _is_bot_check(stderr: str) -> bool:
     )
 
 
+# Optional proxy for YouTube calls, from the YTDLP_PROXY env var.
+# Set on Railway (Variables) to the full proxy URL, e.g.
+#   http://USER:PASS@host:port   (HTTP proxy)
+#   socks5://USER:PASS@host:port  (SOCKS5 proxy)
+# It must be a RESIDENTIAL proxy — a datacenter proxy is flagged by
+# YouTube exactly like Railway's own IP. The value is a secret: it is
+# never logged, never returned by any endpoint, and never committed.
+# It applies to YouTube calls only; TikTok/Facebook/Instagram stay on
+# the direct connection (they are not bot-checked). Added 8 Dec 2026
+# (v0.2.10) after android/default/ios all failed with the bot check on
+# Railway's flagged IP.
+def _youtube_proxy() -> str | None:
+    proxy = (os.environ.get("YTDLP_PROXY") or "").strip()
+    return proxy or None
+
+
 def _run_yt_dlp(args: list[str], timeout: int, player_client: str | None = None,
                 bot_retries: int | None = None) -> subprocess.CompletedProcess:
     """Run yt-dlp. player_client selects the YouTube player client(s)
@@ -251,13 +267,18 @@ def _run_yt_dlp(args: list[str], timeout: int, player_client: str | None = None,
     YOUTUBE_PLAYER_CLIENTS); it is ignored by non-YouTube extractors. A YouTube call that fails with a
     bot-check error is retried up to `bot_retries` times (default
     YOUTUBE_BOT_RETRIES) with a sleep between attempts — the challenge
-    is often transient."""
+    is often transient. When YTDLP_PROXY is set, YouTube calls go
+    through that proxy (see _youtube_proxy)."""
     cmd = _yt_dlp_cmd()
     if player_client:
         cmd = cmd + [
             "--extractor-args", f"youtube:player_client={player_client}",
         ]
     is_youtube = any("youtube" in a or "youtu.be" in a for a in args)
+    if is_youtube:
+        proxy = _youtube_proxy()
+        if proxy:
+            cmd = cmd + ["--proxy", proxy]
     retries = YOUTUBE_BOT_RETRIES if bot_retries is None else bot_retries
     attempts = retries + 1 if (is_youtube and player_client) else 1
     result: subprocess.CompletedProcess | None = None
