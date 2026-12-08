@@ -63,7 +63,7 @@ FORMAT_SELECTOR = (
 # up to 1080p.
 QUALITY_HEIGHTS = {"best": 1080, "1080": 1080, "720": 720, "480": 480, "360": 360}
 
-# YouTube player client: "ios" — the last free client to try.
+# YouTube player client: "android" again.
 # History:
 # * 25 Nov 2026 (yt-dlp 2026.11.23, datacenter IP): android-only
 #   passed 4/4 — metadata + a full 270 s download — while every other
@@ -75,10 +75,21 @@ QUALITY_HEIGHTS = {"best": 1080, "1080": 1080, "720": 720, "480": 480, "360": 36
 #   (tv_samsung + visionos) — ALSO bot-checked on every attempt
 #   (verified live twice: user's video 1IkKph7ryFE at 03:42:05 and
 #   test video hRGzfqYAgbo at 03:43:16, both Error at 10%).
-# * 8 Dec 2026, v0.2.9: trying "ios" as the last free client. If ios
-#   also fails, the block is IP-level (Railway's range is flagged):
-#   the remaining fixes are a residential proxy, YouTube cookies, or
-#   waiting for the flag to lift — none of them free.
+# * 8 Dec 2026, v0.2.9: tried "ios" — WRONG client. iOS returns
+#   "Requested format is not available" even for public videos
+#   (verified 8 Dec from this VM: ios fails on hRGzfqYAgbo, android
+#   returns full metadata for the same video). The friendly-error
+#   mapping then mislabelled it "video not available" because the
+#   phrase contains "not available" — the user was right, the videos
+#   ARE available; the tool's client was broken. v0.2.11 also fixes
+#   that mapping order (format errors are checked before the generic
+#   "not available" check).
+# * 8 Dec 2026, v0.2.10: YTDLP_PROXY env var added; user's HTTP proxy
+#   set in Railway. NOTE: the proxy timed out from this VM (unreachable
+#   here — may be IP-restricted or dead); whether it works from Railway
+#   is still unproven. android + proxy is the combination to test now:
+#   if it works, the proxy is fine; a proxy error means the proxy is
+#   dead from Railway too.
 # The old android-only notes, kept for the record:
 #   * "android,ios,tv_embedded" + player_skip=webpage (the 0.2.1 fix):
 #     FAILED — the live tool hit the bot check on Railway with it, and
@@ -94,7 +105,7 @@ QUALITY_HEIGHTS = {"best": 1080, "1080": 1080, "720": 720, "480": 480, "360": 36
 #     Dockerfile stays Node-free.
 # The flags are ignored by non-YouTube extractors, so every call passes
 # them.
-YOUTUBE_PLAYER_CLIENTS = "ios"
+YOUTUBE_PLAYER_CLIENTS = "android"
 
 # A YouTube call that fails with a bot-check error is retried this many
 # extra times after a sleep — the challenge is often transient (a fresh
@@ -193,14 +204,19 @@ def _friendly_error(stderr: str, url: str) -> str:
         return "This video needs login or is private."
     if "age" in text and ("confirm" in text or "restricted" in text):
         return "This video is age-restricted and needs login."
+    # NOTE (8 Dec 2026): this check MUST come before the generic
+    # "not available" check below — "Requested format is not available"
+    # contains "not available", and the iOS player client returns exactly
+    # that for public, available videos. Checking the generic phrase
+    # first mislabelled those as "video not available".
+    if "no video formats" in text or "requested format not available" in text:
+        return "No downloadable video format was found for this link."
     if "not available" in text or "removed" in text or "unavailable" in text:
         return "This video is not available (it may have been removed or made private)."
     if "unsupported url" in text:
         return "That link is not a supported video URL."
     if "timed out" in text or "timeout" in text:
         return "The request timed out. Please try again."
-    if "no video formats" in text or "requested format not available" in text:
-        return "No downloadable video format was found for this link."
     if "404" in text:
         return "That video was not found (404)."
     if "403" in text:
@@ -263,8 +279,9 @@ def _youtube_proxy() -> str | None:
 def _run_yt_dlp(args: list[str], timeout: int, player_client: str | None = None,
                 bot_retries: int | None = None) -> subprocess.CompletedProcess:
     """Run yt-dlp. player_client selects the YouTube player client(s)
-    (currently "ios" — the last free client to try, see
-    YOUTUBE_PLAYER_CLIENTS); it is ignored by non-YouTube extractors. A YouTube call that fails with a
+    (currently "android" again — iOS returns "Requested format is not
+    available" for public videos, see YOUTUBE_PLAYER_CLIENTS); it is
+    ignored by non-YouTube extractors. A YouTube call that fails with a
     bot-check error is retried up to `bot_retries` times (default
     YOUTUBE_BOT_RETRIES) with a sleep between attempts — the challenge
     is often transient. When YTDLP_PROXY is set, YouTube calls go
