@@ -262,6 +262,45 @@ def _is_bot_check(stderr: str) -> bool:
     )
 
 
+def _is_transient_youtube_error(stderr: str) -> bool:
+    """True when a failed YouTube call is worth retrying: a bot check,
+    or "Video unavailable" on a video that is public.
+
+    "Video unavailable" is YouTube's generic response when the request
+    came from a distrusted IP (e.g. a flagged or rotating proxy egress
+    IP) — the same public video passes minutes later from a clean IP
+    (seen 8 Dec 2026: hRGzfqYAgbo Ready at 04:09, "not available" at
+    04:12). A genuinely removed/private video just burns the retries
+    (2 x 10 s) and then fails with the same message, so the cost is
+    small. "Requested format is not available" is NOT transient (it
+    means the player client has no formats) and is not retried.
+    """
+    text = (stderr or "").lower()
+    if _is_bot_check(stderr):
+        return True
+    return "video unavailable" in text
+
+
+def _scrub_secret(text: str) -> str:
+    """Remove the proxy credential from text before it is logged.
+    The proxy URL (with password) is passed to yt-dlp as an argument
+    and its errors can echo it back; never let it reach the logs."""
+    proxy = _youtube_proxy()
+    if not proxy:
+        return text
+    out = text.replace(proxy, "[proxy]")
+    try:
+        parsed = urlparse(proxy)
+        if parsed.username:
+            creds = parsed.username
+            if parsed.password:
+                creds += ":" + parsed.password
+            out = out.replace(creds, "[proxy-auth]")
+    except Exception:
+        pass
+    return out
+
+
 # Optional proxy for YouTube calls, from the YTDLP_PROXY env var.
 # Set on Railway (Variables) to the full proxy URL, e.g.
 #   http://USER:PASS@host:port   (HTTP proxy)
@@ -283,11 +322,14 @@ def _run_yt_dlp(args: list[str], timeout: int, player_client: str | None = None,
     """Run yt-dlp. player_client selects the YouTube player client(s)
     (currently "android" again — iOS returns "Requested format is not
     available" for public videos, see YOUTUBE_PLAYER_CLIENTS); it is
-    ignored by non-YouTube extractors. A YouTube call that fails with a
-    bot-check error is retried up to `bot_retries` times (default
-    YOUTUBE_BOT_RETRIES) with a sleep between attempts — the challenge
-    is often transient. When YTDLP_PROXY is set, YouTube calls go
-    through that proxy (see _youtube_proxy)."""
+    ignored by non-YouTube extractors. A YouTube call that fails with
+    a transient error (bot check, or "Video unavailable" from a
+    distrusted/rotating proxy IP) is retried up to `bot_retries` times
+    (default YOUTUBE_BOT_RETRIES) with a sleep between attempts — the
+    challenge is often transient. Failed calls are logged (proxy
+    credential scrubbed) so Railway logs show the real yt-dlp error.
+    When YTDLP_PROXY is set, YouTube calls go through that proxy
+    (see _youtube_proxy)."""
     cmd = _yt_dlp_cmd()
     if player_client:
         cmd = cmd + [
@@ -313,10 +355,21 @@ def _run_yt_dlp(args: list[str], timeout: int, player_client: str | None = None,
             raise RuntimeError("yt-dlp is not installed on this server.")
         except subprocess.TimeoutExpired:
             raise RuntimeError("The request timed out. Please try again.")
+        if result.returncode != 0:
+            # Log the raw failure for Railway diagnostics — the app
+            # otherwise logs nothing about yt-dlp, so failures were
+            # invisible in the deployment logs (seen 8 Dec 2026).
+            # The proxy credential is scrubbed out of the text first.
+            tail = "\n".join(
+                [l for l in _scrub_secret(result.stderr or "").splitlines()
+                 if l.strip()][-3:]
+            )
+            print(f"[ytdlp] FAILED attempt {attempt + 1}/{attempts} "
+                  f"rc={result.returncode}: {tail}", flush=True)
         if (
             result.returncode == 0
             or attempt == attempts - 1
-            or not _is_bot_check(result.stderr)
+            or not _is_transient_youtube_error(result.stderr)
         ):
             return result
         time.sleep(YOUTUBE_BOT_RETRY_DELAY_S)
@@ -552,7 +605,12 @@ def download_audio(url: str, out_path: str, player_client: str | None = YOUTUBE_
             "-o", out_path,
             url,
         ],
-        timeout=1800,
+        # 300 s, not 1800: a ~4 MB audio file should download in well
+        # under a minute even through a slow proxy. The old 1800 s let
+        # a stalled proxy download hold the single heavy-job slot (and
+        # the whole tool) for up to 30 min (seen 8 Dec 2026: a job sat
+        # in "downloading" for 6+ min). Fail fast instead.
+        timeout=300,
         player_client=player_client,
     )
     if result.returncode != 0:

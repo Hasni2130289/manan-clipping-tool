@@ -81,7 +81,7 @@ from clipper.titles import generate_title
 from clipper.render import MAX_CLIP_SECONDS, render_clip, theme_for_index
 from clipper.transcribe import TranscriptionUnavailable, transcribe
 
-VERSION = "0.2.12"
+VERSION = "0.2.13"
 BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 
@@ -546,11 +546,17 @@ def _run_pipeline(job_id: str) -> None:
     job = jobs.get(job_id)
     if job is None:
         return
+    # Log job progress to stdout: Railway keeps these lines, and the
+    # app otherwise logged nothing about jobs or yt-dlp — failures
+    # were invisible in the deployment logs (seen 8 Dec 2026).
+    print(f"[job {job_id}] start url={job['url']}", flush=True)
     job_dir = _job_dir(job_id)
     audio_path = job_dir / "audio.m4a"
     try:
         _set_status(job, "downloading", 10, "Fetching video info…")
         meta = fetch_metadata(job["url"], player_client=YOUTUBE_PLAYER_CLIENTS)
+        print(f"[job {job_id}] metadata ok title={meta.get('title')!r} "
+              f"duration={meta.get('duration')}", flush=True)
         job["title"] = meta.get("title")
         job["duration"] = meta.get("duration")
         job["thumbnail"] = meta.get("thumbnail")
@@ -565,6 +571,7 @@ def _run_pipeline(job_id: str) -> None:
         # each clip's video is fetched as just its section at render time.
         _set_status(job, "downloading", 25, "Downloading audio…")
         download_audio(job["url"], str(audio_path), player_client=YOUTUBE_PLAYER_CLIENTS)
+        print(f"[job {job_id}] audio downloaded", flush=True)
         _set_status(job, "transcribing", 60, "Transcribing audio…")
         try:
             transcript = transcribe(str(audio_path), model=WHISPER_MODEL)
@@ -573,6 +580,7 @@ def _run_pipeline(job_id: str) -> None:
             # manual renders (hook + CTA, no captions).
             job["transcript"] = []
             job["highlights"] = []
+            print(f"[job {job_id}] ready (no transcription)", flush=True)
             _set_status(
                 job, "ready", 100,
                 "Transcription is unavailable on this install — you can "
@@ -580,6 +588,7 @@ def _run_pipeline(job_id: str) -> None:
             )
             return
         job["transcript"] = transcript
+        print(f"[job {job_id}] transcribed {len(transcript)} segments", flush=True)
         _set_status(job, "transcribing", 85, "Finding highlights…")
         loudness = None
         try:
@@ -589,11 +598,14 @@ def _run_pipeline(job_id: str) -> None:
         job["highlights"] = suggest_highlights(
             transcript, job.get("duration"), loudness_curve=loudness
         )
+        print(f"[job {job_id}] ready highlights={len(job['highlights'])}", flush=True)
         _set_status(job, "ready", 100, "Ready — pick a highlight or set a custom clip.")
     except (ValueError, RuntimeError, FileNotFoundError) as exc:
+        print(f"[job {job_id}] FAILED: {exc}", flush=True)
         _set_status(job, "error", job.get("progress", 0), str(exc))
     except Exception:
         # Never leak a traceback to the client; keep the message generic.
+        print(f"[job {job_id}] FAILED unexpected", flush=True)
         _set_status(job, "error", job.get("progress", 0),
                     "Something went wrong while processing this video. Please try again.")
 
