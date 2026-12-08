@@ -71,8 +71,24 @@ def _extract_audio_16k(source_path: str, wav_path: str) -> None:
 
 
 def _transcribe_faster_whisper(wav_path: str, model: str) -> list[dict]:
+    """Transcribe with faster-whisper, tuned for speed on a free-tier CPU.
+
+    beam_size=1 (greedy) instead of the default 5: roughly 2x faster
+    decoding, with only a small accuracy cost — fine for highlight
+    detection and captions. vad_filter=True skips silence/non-speech
+    (also faster, and cleaner segments). If VAD fails for any reason
+    (e.g. its small model cannot download), retry without VAD rather
+    than losing transcription entirely.
+    """
     whisper_model = _get_faster_whisper_model(model)
-    segments_iter, _info = whisper_model.transcribe(wav_path, word_timestamps=True)
+    try:
+        segments_iter, _info = whisper_model.transcribe(
+            wav_path, word_timestamps=True, beam_size=1, vad_filter=True,
+        )
+    except Exception:
+        segments_iter, _info = whisper_model.transcribe(
+            wav_path, word_timestamps=True, beam_size=1,
+        )
     segments: list[dict] = []
     for seg in segments_iter:
         item: dict = {

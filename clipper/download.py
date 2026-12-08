@@ -111,9 +111,11 @@ YOUTUBE_PLAYER_CLIENTS = "android"
 # extra times after a sleep — the challenge is often transient (a fresh
 # request seconds later can pass on the same IP; android-only passed
 # 4/4 in testing, but Railway's IP may be more heavily flagged, so the
-# retries buy a large margin).
-YOUTUBE_BOT_RETRIES = 3
-YOUTUBE_BOT_RETRY_DELAY_S = 15
+# retries buy a large margin). Kept small (2 x 10 s) since v0.2.12:
+# with the proxy working, bot-checks are rare, and a long retry loop
+# is what made the tool feel slow — fail fast instead.
+YOUTUBE_BOT_RETRIES = 2
+YOUTUBE_BOT_RETRY_DELAY_S = 10
 
 # Section downloads (the render path) get only ONE bot-check retry:
 # a section is one of up to 4 yt-dlp calls per render already, and
