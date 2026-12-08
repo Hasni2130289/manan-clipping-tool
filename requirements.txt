@@ -5,7 +5,9 @@ uvicorn[standard]>=0.29
 # caches the pip-install layer, so the pin must move for a rebuild to
 # pick up the new version — bump this whenever a YouTube download
 # breaks on the live tool.
-yt-dlp>=2026.11.23
+# Bumped 8 Dec 2026: live tool hit YouTube bot-check blocks + slow
+# retries; latest is 2026.12.6 (released 6 Dec 2026).
+yt-dlp>=2026.12.6
 faster-whisper>=1.0.3
 # Pin av below 15: faster-whisper 1.2.1 is incompatible with av 19,
 # which removed the `metadata_errors` kwarg faster-whisper passes to
