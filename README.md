@@ -317,7 +317,50 @@ requirements.txt
 Dockerfile
 render.yaml               Render Blueprint (Docker runtime, free tier)
 .env.example
-web/                      frontend (index.html, app.js, style.css, assets/)
+web/                      frontend (index.html, about.html, app.js, style.css, assets/)
+verification/             Google Search Console HTML verification file (see verification/README.md)
 jobs/                     per-job storage (created at runtime, git-ignored)
 downloads/                Video Downloader temp files (created at runtime, git-ignored)
 ```
+
+---
+
+## SEO / Google Search
+
+The app itself is password-protected, so Googlebot can never see past
+its login view — the app page (`/`) is `noindex` and canonicalises to
+the public landing page, which is what Google indexes.
+
+- **Public landing page** — `GET /about` serves `web/about.html`: plain-English
+  description of the tool (what it does, who it is for, how it works,
+  features, FAQ), in the live green theme. Full SEO meta: title,
+  description, keywords, canonical, Open Graph + Twitter card tags,
+  and JSON-LD `SoftwareApplication` structured data (free offer, author
+  Manan Automation).
+- **robots.txt** — `GET /robots.txt`: allows all, disallows `/api/`,
+  points at the sitemap.
+- **sitemap.xml** — `GET /sitemap.xml`: lists the public pages (the
+  landing page). The app itself is not listed (login-gated).
+- **Search Console verification** — `GET /google<...>.html` serves a
+  verification file from `verification/` (see `verification/README.md`).
+  No verification code is invented here: put the file Search Console
+  gives you in that folder, commit, redeploy, then click Verify.
+
+### Steps to get the tool into Google Search (after deploying)
+
+1. Deploy (push to GitHub redeploys Railway automatically).
+2. Open [Google Search Console](https://search.google.com/search-console),
+   add the URL-prefix property
+   `https://manan-clipping-tool-production.up.railway.app`.
+3. Verify ownership with the HTML file method (see
+   `verification/README.md`).
+4. In Search Console, submit the sitemap:
+   `https://manan-clipping-tool-production.up.railway.app/sitemap.xml`.
+5. Use **URL Inspection** on
+   `https://manan-clipping-tool-production.up.railway.app/about` and
+   click **Request indexing**. Indexing takes days to weeks; ranking
+   depends on links and content, not on submitting alone.
+
+`PUBLIC_SITE_URL` env var overrides the canonical base URL used in
+robots.txt, sitemap.xml and the landing page meta (default is the live
+Railway URL).

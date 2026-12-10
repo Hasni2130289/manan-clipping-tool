@@ -47,6 +47,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import resource
 import secrets
 import shutil
@@ -59,7 +60,7 @@ from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -84,6 +85,13 @@ from clipper.transcribe import TranscriptionUnavailable, transcribe
 VERSION = "0.2.13"
 BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
+
+# Public site URL — the canonical base used in robots.txt, sitemap.xml
+# and the landing page's meta tags. Override with PUBLIC_SITE_URL when
+# the app runs under a different domain.
+SITE_URL = os.environ.get(
+    "PUBLIC_SITE_URL", "https://manan-clipping-tool-production.up.railway.app"
+).rstrip("/")
 
 JOB_DIR = Path(os.environ.get("JOB_DIR", "./jobs"))
 if not JOB_DIR.is_absolute():
@@ -1286,8 +1294,90 @@ def get_download(download_id: str, background_tasks: BackgroundTasks) -> FileRes
 
 
 # ---------------------------------------------------------------------------
+# SEO: public landing page, robots.txt, sitemap.xml, Search Console
+# verification. These routes are public on purpose — Googlebot cannot
+# log in, so the app itself (/) can never be indexed; /about is the
+# crawlable page that describes the tool. The app shell and the API
+# stay exactly as they were: / still serves the login-gated app, and
+# /api/* is still token-gated. These routes are registered BEFORE the
+# StaticFiles mount below, so they win over the static file server.
+# ---------------------------------------------------------------------------
+
+@app.get("/about", response_model=None)
+def about_page() -> Response:
+    """Serve the public, crawlable landing page (web/about.html)."""
+    about_html = WEB_DIR / "about.html"
+    if about_html.exists():
+        return FileResponse(about_html, media_type="text/html")
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Landing page (web/about.html) is not installed yet."},
+    )
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse)
+def robots_txt() -> str:
+    """robots.txt: allow everything except the API; point at the sitemap."""
+    return (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /api/\n"
+        f"Sitemap: {SITE_URL}/sitemap.xml\n"
+    )
+
+
+# Public pages in the sitemap. The app itself (/) is login-gated, so it
+# is not listed — Googlebot would only see the login view there.
+# lastmod is the date the landing page was created.
+_SITEMAP_URLS = ("/about",)
+_SITEMAP_LASTMOD = "2026-12-10"
+
+
+@app.get("/sitemap.xml")
+def sitemap_xml() -> Response:
+    """sitemap.xml listing the public pages."""
+    urls = "".join(
+        f"  <url>\n    <loc>{SITE_URL}{path}</loc>\n"
+        f"    <lastmod>{_SITEMAP_LASTMOD}</lastmod>\n"
+        "    <changefreq>monthly</changefreq>\n"
+        "    <priority>1.0</priority>\n  </url>\n"
+        for path in _SITEMAP_URLS
+    )
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{urls}</urlset>\n"
+    )
+    return Response(content=xml, media_type="application/xml")
+
+
+# Google Search Console verification files live in ./verification/
+# (e.g. google123abc456.html). Google only accepts a verification file
+# at the site root, so GET /google<...>.html serves the matching file
+# from that folder. No verification code is invented here — drop the
+# file Search Console gives you into verification/ and redeploy; see
+# verification/README.md. Only files matching Google's filename
+# pattern that actually exist in the folder are served.
+_VERIFICATION_DIR = BASE_DIR / "verification"
+_GOOGLE_FILE_RE = re.compile(r"^google[A-Za-z0-9_-]+\.html$")
+
+
+@app.get("/google{tail:path}", response_model=None)
+def google_verification(tail: str) -> Response:
+    filename = f"google{tail}"
+    if not _GOOGLE_FILE_RE.match(filename):
+        raise HTTPException(status_code=404, detail="Not found.")
+    path = _VERIFICATION_DIR / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Not found.")
+    return FileResponse(path, media_type="text/html")
+
+
+# ---------------------------------------------------------------------------
 # Frontend: serve the whole web/ directory as static files.
 #   /            -> web/index.html
+#   /about       -> web/about.html (explicit route above: public landing page)
+#   /robots.txt, /sitemap.xml, /google*.html -> explicit routes above
 #   /app.js      -> web/app.js
 #   /style.css   -> web/style.css
 #   /assets/logo.jpg -> web/assets/logo.jpg (header img + favicon)
