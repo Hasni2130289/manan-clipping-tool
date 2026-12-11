@@ -107,22 +107,42 @@ QUALITY_HEIGHTS = {"best": 1080, "1080": 1080, "720": 720, "480": 480, "360": 36
 # them.
 YOUTUBE_PLAYER_CLIENTS = "android"
 
-# A YouTube call that fails with a bot-check error is retried this many
-# extra times after a sleep — the challenge is often transient (a fresh
-# request seconds later can pass on the same IP; android-only passed
-# 4/4 in testing, but Railway's IP may be more heavily flagged, so the
-# retries buy a large margin). Kept small (2 x 10 s) since v0.2.12:
-# with the proxy working, bot-checks are rare, and a long retry loop
-# is what made the tool feel slow — fail fast instead.
-YOUTUBE_BOT_RETRIES = 2
-YOUTUBE_BOT_RETRY_DELAY_S = 10
+# Client rotation (11 Dec 2026): android alone is no longer enough.
+# Verified that day from this VM with yt-dlp 2026.12.6: the public
+# videos zkCo-DqQsgQ and hRGzfqYAgbo fail on android with
+# "Requested format is not available" (android returns no usable
+# formats for them), while tv_embedded and visionos return full
+# formats (1080p video + audio) for the same videos, and android_vr
+# returns a small format set. On Railway + the rotating proxy the
+# same failure surfaced to the user as "This video is not
+# available" for a public video. So a failed YouTube attempt now
+# rotates to the next player client instead of repeating the same
+# broken one: android first (best track record through the proxy),
+# then tv_embedded / visionos / android_vr, then android and
+# tv_embedded again (a fresh proxy egress IP on the repeat).
+YOUTUBE_CLIENT_ROTATION = (
+    "android",
+    "tv_embedded",
+    "visionos",
+    "android_vr",
+    "android",
+    "tv_embedded",
+)
 
-# Section downloads (the render path) get only ONE bot-check retry:
-# a section is one of up to 4 yt-dlp calls per render already, and
-# each retry is a 15 s sleep + a fresh attempt — 3 retries there
-# multiplied the failure cost and the time a heavy job held RAM.
-# Metadata/audio keep the full 3 (they are cheap, one-shot calls).
-YOUTUBE_BOT_RETRIES_SECTION = 1
+# A YouTube call that fails transiently (bot check, "Video
+# unavailable" from a distrusted proxy IP, no formats from that
+# client, 403/429/5xx, network/proxy hiccup) is retried this many
+# extra times, rotating client each attempt with backoff between
+# attempts. 5 retries = 6 attempts covering the full rotation.
+YOUTUBE_BOT_RETRIES = 5
+YOUTUBE_RETRY_DELAYS_S = (3, 6, 12, 20, 30)
+YOUTUBE_BOT_RETRY_DELAY_S = 10  # legacy name; delays now per-attempt
+
+# Section downloads (the render path) get fewer retries (3 attempts:
+# android, tv_embedded, visionos): a section is one of up to 4
+# yt-dlp calls per render already, and each retry is a sleep + a
+# fresh attempt holding the single heavy-job slot.
+YOUTUBE_BOT_RETRIES_SECTION = 2
 
 
 def format_selector(quality: str = "best", max_size_mb: float | None = None) -> str:
@@ -205,8 +225,12 @@ def validate_url(url: str) -> str:
 def _friendly_error(stderr: str, url: str) -> str:
     """Map yt-dlp stderr to a short human-readable message."""
     text = (stderr or "").lower()
-    if "bot" in text or "sign in to confirm you’re not a bot" in text or "confirm you are not a bot" in text:
-        return "YouTube blocked this request (bot check). Try a different video or try again later."
+    if _is_bot_check(stderr) or "sign in to confirm" in text:
+        return (
+            "YouTube blocked this attempt (bot check on the server). "
+            "Please try the same link again in a few minutes — it "
+            "often works on a later attempt."
+        )
     if ("available in your country" in text or "blocked in your country" in text
             or "geo-block" in text or "geo-restricted" in text
             or "geo restricted" in text):
@@ -224,29 +248,47 @@ def _friendly_error(stderr: str, url: str) -> str:
         return "This Instagram post needs login or is private — only public posts and reels can be downloaded."
     if "tiktok" in url.lower() and ("unsupported url" in text or "unable to" in text):
         return "TikTok blocked this download — TikTok restricts most downloads. Try a different video link."
-    if "private" in text:
+    # Only genuinely private/removed videos get that label. A bare
+    # "Video unavailable" is YouTube's generic answer to a distrusted
+    # server/proxy IP and must NOT be reported as removed/private
+    # (11 Dec 2026: public video zkCo-DqQsgQ was mislabelled that way).
+    if "private video" in text or "this video is private" in text:
         return "This video is private."
-    if "login" in text or "log in" in text or "cookies" in text or "sign in" in text:
-        return "This video needs login or is private."
+    if ("video has been removed" in text or "removed by the uploader" in text
+            or "account associated with this video has been terminated" in text):
+        return "This video has been removed."
     if "age" in text and ("confirm" in text or "restricted" in text):
         return "This video is age-restricted and needs login."
-    # NOTE (8 Dec 2026): this check MUST come before the generic
-    # "not available" check below — "Requested format is not available"
-    # contains "not available", and the iOS player client returns exactly
-    # that for public, available videos. Checking the generic phrase
-    # first mislabelled those as "video not available".
-    if "no video formats" in text or "requested format not available" in text:
-        return "No downloadable video format was found for this link."
-    if "not available" in text or "removed" in text or "unavailable" in text:
-        return "This video is not available (it may have been removed or made private)."
+    if "login" in text or "log in" in text or "cookies" in text or "sign in" in text:
+        return "This video needs login or is private."
+    # NOTE: format errors MUST come before the generic "not
+    # available" check — "Requested format is not available"
+    # contains "not available" and happens for public videos when a
+    # player client returns no formats (android, 11 Dec 2026). By
+    # the time this message is shown, client rotation is exhausted.
+    if "no video formats" in text or "requested format" in text:
+        return (
+            "YouTube did not give a downloadable format for this "
+            "video on this attempt. Please try the same link again "
+            "in a few minutes."
+        )
     if "unsupported url" in text:
         return "That link is not a supported video URL."
-    if "timed out" in text or "timeout" in text:
-        return "The request timed out. Please try again."
+    if "video unavailable" in text or "not available" in text or "unavailable" in text:
+        return (
+            "YouTube blocked this attempt (the video shows as "
+            "unavailable from the server, even if it is public). "
+            "Please try the same link again in a few minutes."
+        )
+    if "timed out" in text or "timeout" in text or "connection" in text:
+        return "The connection to the platform failed. Please try again."
     if "404" in text:
         return "That video was not found (404)."
-    if "403" in text:
-        return "Access to this video was denied by the platform (403)."
+    if "403" in text or "429" in text:
+        return (
+            "The platform blocked this attempt (403/429). Please "
+            "try the same link again in a few minutes."
+        )
     # Fall back to the last non-empty stderr line, trimmed, without leaking
     # a traceback or a stack of internal detail.
     # Generic fallback only — raw yt-dlp stderr is never returned to
@@ -282,22 +324,58 @@ def _is_bot_check(stderr: str) -> bool:
 
 
 def _is_transient_youtube_error(stderr: str) -> bool:
-    """True when a failed YouTube call is worth retrying: a bot check,
-    or "Video unavailable" on a video that is public.
+    """True when a failed YouTube call is worth retrying with the
+    next player client / a fresh proxy egress IP.
 
-    "Video unavailable" is YouTube's generic response when the request
-    came from a distrusted IP (e.g. a flagged or rotating proxy egress
-    IP) — the same public video passes minutes later from a clean IP
-    (seen 8 Dec 2026: hRGzfqYAgbo Ready at 04:09, "not available" at
-    04:12). A genuinely removed/private video just burns the retries
-    (2 x 10 s) and then fails with the same message, so the cost is
-    small. "Requested format is not available" is NOT transient (it
-    means the player client has no formats) and is not retried.
+    Transient: bot check; "Video unavailable" (YouTube's generic
+    answer to a distrusted IP — the same public video passes later
+    from a clean IP); "Requested format is not available" / no
+    formats (that CLIENT returned no formats — another client often
+    has them; verified 11 Dec 2026, android vs tv_embedded on
+    zkCo-DqQsgQ); HTTP 403/429/5xx; network/proxy failures; and
+    extractor hiccups ("page needs to be reloaded", precondition
+    failed). NOT transient: genuinely private/removed/age-gated/
+    geo-blocked videos — retrying those only burns time.
     """
     text = (stderr or "").lower()
+    if any(marker in text for marker in (
+        "private video",
+        "this video is private",
+        "video has been removed",
+        "removed by the uploader",
+        "available in your country",
+        "geo-block",
+        "geo-restricted",
+    )):
+        return False
     if _is_bot_check(stderr):
         return True
-    return "video unavailable" in text
+    return any(marker in text for marker in (
+        "video unavailable",
+        "this video is unavailable",
+        "requested format",
+        "no video formats",
+        "sign in to confirm",
+        "http error 403",
+        "http error 429",
+        "http error 500",
+        "http error 502",
+        "http error 503",
+        "unable to download webpage",
+        "unable to extract",
+        "failed to extract",
+        "page needs to be reloaded",
+        "precondition check failed",
+        "connection reset",
+        "connection aborted",
+        "connection refused",
+        "timed out",
+        "timeout",
+        "proxy",
+        "tunnel",
+        "temporary failure",
+        "network is unreachable",
+    ))
 
 
 def _scrub_secret(text: str) -> str:
@@ -338,34 +416,53 @@ def _youtube_proxy() -> str | None:
 
 def _run_yt_dlp(args: list[str], timeout: int, player_client: str | None = None,
                 bot_retries: int | None = None) -> subprocess.CompletedProcess:
-    """Run yt-dlp. player_client selects the YouTube player client(s)
-    (currently "android" again — iOS returns "Requested format is not
-    available" for public videos, see YOUTUBE_PLAYER_CLIENTS); it is
-    ignored by non-YouTube extractors. A YouTube call that fails with
-    a transient error (bot check, or "Video unavailable" from a
-    distrusted/rotating proxy IP) is retried up to `bot_retries` times
-    (default YOUTUBE_BOT_RETRIES) with a sleep between attempts — the
-    challenge is often transient. Failed calls are logged (proxy
-    credential scrubbed) so Railway logs show the real yt-dlp error.
-    When YTDLP_PROXY is set, YouTube calls go through that proxy
-    (see _youtube_proxy)."""
-    cmd = _yt_dlp_cmd() + ["--no-config"]
-    if player_client:
-        cmd = cmd + [
-            "--extractor-args", f"youtube:player_client={player_client}",
-        ]
-    is_youtube = any("youtube" in a or "youtu.be" in a for a in args)
+    """Run yt-dlp with YouTube client rotation + transient retries.
+
+    player_client is the FIRST client tried (callers pass "android");
+    on a transient failure (bot check, "Video unavailable" from a
+    distrusted/rotating proxy IP, no formats from that client,
+    403/429/5xx, network/proxy hiccup) the next attempt rotates to
+    the next client in YOUTUBE_CLIENT_ROTATION with backoff — each
+    attempt also gets a fresh proxy egress IP when YTDLP_PROXY
+    rotates. Genuinely private/removed/geo-blocked videos are not
+    retried. Failed attempts are logged (proxy credential scrubbed)
+    so Railway logs show the real yt-dlp error and which client
+    failed. Security: --no-config always, "--" before the URL arg
+    (argument-injection defense), proxy only for YouTube hosts.
+    """
+    url = args[-1] if args else ""
+    host = (urlparse(url).hostname or "").lower()
+    is_youtube = host in ("youtube.com", "www.youtube.com",
+                          "m.youtube.com", "youtu.be")
+    base_cmd = _yt_dlp_cmd() + ["--no-config"]
     if is_youtube:
         proxy = _youtube_proxy()
         if proxy:
-            cmd = cmd + ["--proxy", proxy]
+            base_cmd = base_cmd + ["--proxy", proxy]
     retries = YOUTUBE_BOT_RETRIES if bot_retries is None else bot_retries
-    attempts = retries + 1 if (is_youtube and player_client) else 1
+    if is_youtube and player_client:
+        # Rotation starts at the requested client, then continues
+        # through the rotation list (wrapping for repeat attempts).
+        rotation = list(YOUTUBE_CLIENT_ROTATION)
+        if player_client in rotation:
+            i = rotation.index(player_client)
+            rotation = rotation[i:] + rotation[:i]
+        else:
+            rotation = [player_client] + rotation
+        attempts = retries + 1
+        clients = [rotation[i % len(rotation)] for i in range(attempts)]
+    else:
+        attempts = 1
+        clients = [player_client]
     result: subprocess.CompletedProcess | None = None
     for attempt in range(attempts):
+        client = clients[attempt]
+        cmd = list(base_cmd)
+        if client:
+            cmd = cmd + [
+                "--extractor-args", f"youtube:player_client={client}",
+            ]
         try:
-            # "--" before the final URL arg: it can never be parsed
-            # as a yt-dlp option (argument injection defense).
             run_args = cmd + args[:-1] + ["--", args[-1]] if args else cmd
             result = subprocess.run(
                 run_args,
@@ -376,30 +473,42 @@ def _run_yt_dlp(args: list[str], timeout: int, player_client: str | None = None,
         except FileNotFoundError:
             raise RuntimeError("yt-dlp is not installed on this server.")
         except subprocess.TimeoutExpired:
-            raise RuntimeError("The request timed out. Please try again.")
+            # A stalled proxy/client is transient for the cheap calls
+            # (metadata 60 s): rotate and retry. Long
+            # downloads (1800 s) are not retried on timeout — that
+            # would hold the heavy-job slot for another half hour.
+            print(f"[ytdlp] TIMEOUT attempt {attempt + 1}/{attempts} "
+                  f"client={client} timeout={timeout}s", flush=True)
+            if attempt < attempts - 1 and timeout <= 90:
+                time.sleep(_retry_delay(attempt))
+                continue
+            raise RuntimeError(
+                "The connection to the platform timed out. "
+                "Please try the same link again in a few minutes."
+            )
         if result.returncode != 0:
-            # Log the raw failure for Railway diagnostics — the app
-            # otherwise logs nothing about yt-dlp, so failures were
-            # invisible in the deployment logs (seen 8 Dec 2026).
-            # The proxy credential is scrubbed out of the text first.
             tail = "\n".join(
                 [l for l in _scrub_secret(result.stderr or "").splitlines()
                  if l.strip()][-3:]
             )
             print(f"[ytdlp] FAILED attempt {attempt + 1}/{attempts} "
-                  f"rc={result.returncode}: {tail}", flush=True)
+                  f"client={client} rc={result.returncode}: {tail}",
+                  flush=True)
         if (
             result.returncode == 0
             or attempt == attempts - 1
             or not _is_transient_youtube_error(result.stderr)
         ):
             return result
-        time.sleep(YOUTUBE_BOT_RETRY_DELAY_S)
-    # Unreachable (the loop always returns), kept so type checkers and
-    # readers see a result is always produced.
+        time.sleep(_retry_delay(attempt))
     assert result is not None
     return result
 
+
+def _retry_delay(attempt: int) -> int:
+    """Backoff before retry number attempt+1 (seconds)."""
+    delays = YOUTUBE_RETRY_DELAYS_S
+    return delays[min(attempt, len(delays) - 1)]
 
 def platform_for_url(url: str) -> str:
     """Human-readable platform label for a URL (YouTube / TikTok / Facebook)."""

@@ -35,10 +35,10 @@ class TestServerTitles(unittest.TestCase):
         self.owner = hashlib.sha256(self.token.encode("utf-8")).hexdigest()[:32]
         self.auth = {"Authorization": f"Bearer {self.token}"}
 
-    def test_health_reports_0_2_5(self):
+    def test_health_reports_version(self):
         resp = self.client.get("/api/health")
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json()["version"], "0.2.5")
+        self.assertEqual(resp.json()["version"], server.VERSION)
         self.assertEqual(resp.json()["status"], "ok")
 
     def test_title_for_clip_uses_clip_window(self):
