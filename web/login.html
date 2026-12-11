@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light">
   <title>Log in — Manan Clipping Tool</title>
   <meta name="description" content="Log in to Manan Clipping Tool.">
-  <link rel="icon" href="/assets/logo.jpg" type="image/jpeg">
+  <link rel="icon" href="/assets/logo.png" type="image/png">
   <style>
     :root {
       --bg: #f3e8ff;
@@ -66,12 +66,10 @@
     }
 
     .login-logo {
-      width: 96px;
+      width: auto;
       height: 96px;
-      object-fit: cover;
-      border-radius: 24px;
-      border: 1px solid var(--border);
-      background: #ffffff;
+      object-fit: contain;
+      background: transparent;
     }
 
     h1 {
@@ -266,7 +264,7 @@
 
     @media (max-width: 480px) {
       .login-card { padding: 26px 20px; }
-      .login-logo { width: 84px; height: 84px; border-radius: 20px; }
+      .login-logo { width: auto; height: 84px; }
     }
   </style>
 </head>
@@ -285,7 +283,7 @@
 
   <div class="page-wrap">
   <main class="login-card">
-    <img class="login-logo" src="/assets/logo.jpg" alt="Manan Clipping Tool logo" width="96" height="96">
+    <img class="login-logo" src="/assets/logo.png" alt="Manan Clipping Tool logo" width="99" height="96">
     <h1>Manan <span class="grad-text">Clipping</span> Tool</h1>
     <p class="subtitle">Enter your password to continue.</p>
 

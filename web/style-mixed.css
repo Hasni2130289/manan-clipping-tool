@@ -95,13 +95,11 @@ header.site-header h1 {
 }
 
 .brand-logo {
-  width: 52px;
+  width: auto;
   height: 52px;
   flex-shrink: 0;
-  object-fit: cover;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: #ede9fe;
+  object-fit: contain;
+  background: transparent;
 }
 
 .subtitle {
@@ -874,12 +872,10 @@ label {
 }
 
 .login-logo {
-  width: 96px;
+  width: auto;
   height: 96px;
-  object-fit: cover;
-  border-radius: 24px;
-  border: 1px solid var(--border);
-  background: #ede9fe;
+  object-fit: contain;
+  background: transparent;
 }
 
 .login-card h1 {
@@ -1020,7 +1016,7 @@ label {
   header.site-header h1 { font-size: 1.9rem; }
   .hero-stats { gap: 22px; }
   .stat strong { font-size: 1.4rem; }
-  .brand-logo { width: 44px; height: 44px; border-radius: 10px; }
+  .brand-logo { width: auto; height: 44px; }
   .card { padding: 16px; }
   .url-form { flex-direction: column; }
   .url-form .btn { width: 100%; text-align: center; }

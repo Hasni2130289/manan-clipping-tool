@@ -1,7 +1,7 @@
 """Manan Clipping Tool — FastAPI server.
 
 Serves the API and the frontend from web/ (the whole directory is served
-as static files, so /, /app.js, /style.css and /assets/logo.jpg all work).
+as static files, so /, /app.js, /style.css and /assets/logo.png all work).
 
 Auth is bearer-token based (see "Token auth" below): the frontend — which
 may live on a different origin, e.g. a Muse Space — logs in via
@@ -1380,7 +1380,7 @@ def google_verification(tail: str) -> Response:
 #   /robots.txt, /sitemap.xml, /google*.html -> explicit routes above
 #   /app.js      -> web/app.js
 #   /style.css   -> web/style.css
-#   /assets/logo.jpg -> web/assets/logo.jpg (header img + favicon)
+#   /assets/logo.png -> web/assets/logo.png (header img + favicon)
 # ---------------------------------------------------------------------------
 if WEB_DIR.exists():
     app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
