@@ -154,28 +154,52 @@ def format_selector(quality: str = "best", max_size_mb: float | None = None) -> 
     return selector
 
 
-def validate_url(url: str) -> str:
-    """Validate a source URL. Returns the stripped URL.
+def _validate_host_url(url: str, allowed_hosts: set, message: str) -> str:
+    """Strict shared URL check (11 Dec 2026 security hardening).
 
-    Raises ValueError with a clear reason for anything invalid or blocked.
-    """
+    Hostname comes from urlparse().hostname (userinfo-safe, so
+    https://youtube.com@evil.example/ is rejected), embedded
+    credentials and non-standard ports are refused, and the URL is
+    length-capped. Only allowlisted platform hosts pass, so the
+    downloader can never be pointed at localhost / private /
+    cloud-metadata addresses (SSRF) or file:// style schemes."""
     if not url or not isinstance(url, str):
         raise ValueError("Please provide a video URL.")
     url = url.strip()
     if not url:
         raise ValueError("Please provide a video URL.")
+    if len(url) > 2048:
+        raise ValueError("That link is too long.")
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise ValueError("URL must start with http:// or https://.")
-    host = (parsed.netloc or "").lower().split(":")[0]
-    if host not in ALLOWED_HOSTS:
-        raise ValueError(
-            "Only YouTube, TikTok and Facebook video links are supported "
-            "(youtube.com, youtu.be, tiktok.com, facebook.com, fb.watch)."
-        )
+    if parsed.username or parsed.password:
+        raise ValueError("That link is not a supported video URL.")
+    try:
+        port = parsed.port
+    except ValueError:
+        raise ValueError("That link is not a supported video URL.")
+    if port not in (None, 80, 443):
+        raise ValueError("That link is not a supported video URL.")
+    host = (parsed.hostname or "").lower()
+    if host not in allowed_hosts:
+        raise ValueError(message)
     if not parsed.path or parsed.path in ("/",):
         raise ValueError("That link does not point to a video.")
     return url
+
+
+def validate_url(url: str) -> str:
+    """Validate a source URL. Returns the stripped URL.
+
+    Raises ValueError with a clear reason for anything invalid or blocked.
+    """
+    return _validate_host_url(
+        url,
+        ALLOWED_HOSTS,
+        "Only YouTube, TikTok and Facebook video links are supported "
+        "(youtube.com, youtu.be, tiktok.com, facebook.com, fb.watch).",
+    )
 
 
 def _friendly_error(stderr: str, url: str) -> str:
@@ -225,14 +249,9 @@ def _friendly_error(stderr: str, url: str) -> str:
         return "Access to this video was denied by the platform (403)."
     # Fall back to the last non-empty stderr line, trimmed, without leaking
     # a traceback or a stack of internal detail.
-    lines = [line.strip() for line in (stderr or "").splitlines() if line.strip()]
-    for line in reversed(lines):
-        if line.startswith("ERROR"):
-            detail = line[len("ERROR"):].strip(" :")
-            if detail:
-                return detail[:300]
-    if lines:
-        return lines[-1][:300]
+    # Generic fallback only — raw yt-dlp stderr is never returned to
+    # the client (it can echo internal detail / proxy credentials);
+    # the scrubbed tail is already in the server logs.
     return "Could not download this video. Please check the link and try again."
 
 
@@ -330,7 +349,7 @@ def _run_yt_dlp(args: list[str], timeout: int, player_client: str | None = None,
     credential scrubbed) so Railway logs show the real yt-dlp error.
     When YTDLP_PROXY is set, YouTube calls go through that proxy
     (see _youtube_proxy)."""
-    cmd = _yt_dlp_cmd()
+    cmd = _yt_dlp_cmd() + ["--no-config"]
     if player_client:
         cmd = cmd + [
             "--extractor-args", f"youtube:player_client={player_client}",
@@ -345,8 +364,11 @@ def _run_yt_dlp(args: list[str], timeout: int, player_client: str | None = None,
     result: subprocess.CompletedProcess | None = None
     for attempt in range(attempts):
         try:
+            # "--" before the final URL arg: it can never be parsed
+            # as a yt-dlp option (argument injection defense).
+            run_args = cmd + args[:-1] + ["--", args[-1]] if args else cmd
             result = subprocess.run(
-                cmd + args,
+                run_args,
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -397,28 +419,17 @@ def platform_for_url(url: str) -> str:
 
 
 def validate_download_url(url: str) -> str:
-    """Validate a downloader URL. Same rules as validate_url, plus TikTok.
+    """Validate a downloader URL. Same rules as validate_url, plus Instagram.
 
     Raises ValueError with a clear reason for anything invalid or blocked.
     """
-    if not url or not isinstance(url, str):
-        raise ValueError("Please provide a video URL.")
-    url = url.strip()
-    if not url:
-        raise ValueError("Please provide a video URL.")
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError("URL must start with http:// or https://.")
-    host = (parsed.netloc or "").lower().split(":")[0]
-    if host not in DOWNLOAD_ALLOWED_HOSTS:
-        raise ValueError(
-            "Only YouTube, TikTok, Facebook and Instagram video links "
-            "are supported (youtube.com, youtu.be, tiktok.com, "
-            "facebook.com, fb.watch, instagram.com)."
-        )
-    if not parsed.path or parsed.path in ("/",):
-        raise ValueError("That link does not point to a video.")
-    return url
+    return _validate_host_url(
+        url,
+        DOWNLOAD_ALLOWED_HOSTS,
+        "Only YouTube, TikTok, Facebook and Instagram video links "
+        "are supported (youtube.com, youtu.be, tiktok.com, "
+        "facebook.com, fb.watch, instagram.com).",
+    )
 
 
 def _is_playlist_url(url: str) -> bool:

@@ -174,7 +174,16 @@ def _log_memory_limit() -> None:
 
 _log_memory_limit()
 
-app = FastAPI(title="Manan Clipping Tool", version=VERSION)
+app = FastAPI(
+    title="Manan Clipping Tool",
+    version=VERSION,
+    # No public API docs/schema: /docs, /redoc and /openapi.json
+    # would hand attackers a map of every endpoint (11 Dec 2026
+    # security hardening). The API is private, password-gated.
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
 # ---------------------------------------------------------------------------
 # Token auth + CORS
@@ -344,10 +353,37 @@ _cors_origins = (
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
     allow_credentials=False,
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Security headers on every response (11 Dec 2026 hardening).
+
+    Added after CORS so it is outermost and also covers 401s.
+    CSP allows the app's own inline styles/scripts (login page) and
+    remote thumbnails, but no external scripts/objects; frame-ancestors
+    'self' stops other sites embedding the tool (clickjacking)."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; "
+        "media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; "
+        "object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
+    )
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 # ---------------------------------------------------------------------------
 # In-memory job store (+ per-job persistence under JOB_DIR/<job_id>/)
@@ -536,9 +572,14 @@ def _job_detail(job: dict) -> dict:
     return detail
 
 
+_ID_RE = re.compile(r"^[a-f0-9]{16,32}$")
+
+
 def _get_job_or_404(job_id: str, owner: str | None = None) -> dict:
     """Fetch a job, or 404. When an owner is given, a job owned by
     someone else also 404s — the caller never learns it exists."""
+    if not _ID_RE.match(job_id or ""):
+        raise HTTPException(status_code=404, detail="Job not found.")
     job = jobs.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -728,14 +769,14 @@ def _run_render_guarded(job_id: str, clip_id: str) -> None:
 # API
 # ---------------------------------------------------------------------------
 class CreateJobRequest(BaseModel):
-    url: str
+    url: str = Field(max_length=2048)
 
 
 class RenderRequest(BaseModel):
     start: float
     end: float
-    hook_text: str = ""
-    cta_text: str = ""
+    hook_text: str = Field(default="", max_length=200)
+    cta_text: str = Field(default="", max_length=200)
     # Show the spoken words as text on the video (ASS captions). The
     # editor has a Captions toggle for this; default ON.
     captions: bool = True
@@ -751,7 +792,7 @@ class GenerateClipsRequest(BaseModel):
 
 
 class DownloadRequest(BaseModel):
-    url: str
+    url: str = Field(max_length=2048)
     # How many playlist items to download (0 = all, up to 10). Ignored
     # for a single-video URL. Validated in the handler for a friendly 400.
     limit: int = 0
@@ -764,7 +805,7 @@ class DownloadRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    password: str = ""
+    password: str = Field(default="", max_length=256)
 
 
 @app.get("/api/health")
@@ -775,8 +816,55 @@ def health() -> dict:
     return {"status": "ok", "version": VERSION, "memory_rss_mb": round(rss_mb, 1)}
 
 
+# Login brute-force protection (11 Dec 2026 security hardening):
+# failed attempts are tracked per client IP; after
+# _LOGIN_MAX_FAILURES failures inside the window the IP is locked
+# out with 429 for _LOGIN_LOCKOUT_SECONDS, and every failure is
+# delayed so online guessing stays slow even below the lockout.
+_LOGIN_MAX_FAILURES = 5
+_LOGIN_WINDOW_SECONDS = 600
+_LOGIN_LOCKOUT_SECONDS = 600
+_LOGIN_FAILURE_DELAY_SECONDS = 1.0
+_login_failures: dict[str, list[float]] = {}
+_login_lock = threading.Lock()
+
+
+def _client_ip(request: Request) -> str:
+    """Best-effort client IP for rate limiting (Railway sits in front,
+    so the first X-Forwarded-For entry is the real client)."""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip() or "unknown"
+    return request.client.host if request.client else "unknown"
+
+
+def _login_locked_out(ip: str) -> bool:
+    now = time.time()
+    with _login_lock:
+        attempts = [
+            t for t in _login_failures.get(ip, [])
+            if now - t < _LOGIN_WINDOW_SECONDS + _LOGIN_LOCKOUT_SECONDS
+        ]
+        _login_failures[ip] = attempts
+        recent = [t for t in attempts if now - t < _LOGIN_WINDOW_SECONDS]
+        if len(recent) < _LOGIN_MAX_FAILURES:
+            return False
+        # Locked until the lockout period after the last failure ends.
+        return now - max(attempts) < _LOGIN_LOCKOUT_SECONDS
+
+
+def _record_login_failure(ip: str) -> None:
+    with _login_lock:
+        _login_failures.setdefault(ip, []).append(time.time())
+        # Bound memory: drop IPs with no recent failures.
+        if len(_login_failures) > 10000:
+            cutoff = time.time() - _LOGIN_WINDOW_SECONDS - _LOGIN_LOCKOUT_SECONDS
+            for key in [k for k, v in _login_failures.items() if not v or max(v) < cutoff]:
+                _login_failures.pop(key, None)
+
+
 @app.post("/api/login")
-def login(payload: LoginRequest) -> JSONResponse:
+def login(payload: LoginRequest, request: Request) -> JSONResponse:
     """Check the password and, if correct, issue a bearer token.
 
     The entered password is hashed with SHA-256 and compared against the
@@ -785,9 +873,19 @@ def login(payload: LoginRequest) -> JSONResponse:
     stores the returned token and sends it as
     `Authorization: Bearer <token>` on every other /api/* call.
     """
+    ip = _client_ip(request)
+    if _login_locked_out(ip):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed login attempts. Please wait 10 minutes and try again.",
+        )
     entered_hash = hashlib.sha256(payload.password.encode("utf-8")).hexdigest()
-    if not hmac.compare_digest(entered_hash, APP_PASSWORD_HASH):
+    if not APP_PASSWORD_HASH or not hmac.compare_digest(entered_hash, APP_PASSWORD_HASH):
+        _record_login_failure(ip)
+        time.sleep(_LOGIN_FAILURE_DELAY_SECONDS)
         raise HTTPException(status_code=401, detail="Wrong password")
+    with _login_lock:
+        _login_failures.pop(ip, None)
     token = _issue_token()
     return JSONResponse(content={"ok": True, "token": token})
 
@@ -802,6 +900,8 @@ def logout(request: Request) -> JSONResponse:
     practice.)"""
     token = _token_from_request(request)
     if token:
+        if len(_revoked_tokens) > 10000:
+            _revoked_tokens.clear()
         _revoked_tokens.add(token)
     return JSONResponse(content={"ok": True})
 
@@ -837,7 +937,7 @@ def _new_job(url: str, title: str | None, owner: str | None) -> dict:
     in the Clipping tab.
     """
     return {
-        "id": uuid.uuid4().hex[:16],
+        "id": uuid.uuid4().hex,
         "url": url,
         "title": title,
         "duration": None,
@@ -939,7 +1039,7 @@ def render_job_clip(
     # Claim the heavy-work slot BEFORE mutating the job: a 429 must
     # leave the job untouched (no clip record, no "rendering" state).
     _acquire_heavy_slot()
-    clip_id = uuid.uuid4().hex[:16]
+    clip_id = uuid.uuid4().hex
     # The background + text colour rotate deterministically by clip
     # index within the job, so consecutive clips never look the same.
     theme_index = len(job["clips"])
@@ -1069,6 +1169,8 @@ def list_all_clips(request: Request) -> list[dict]:
 
 @app.get("/api/clips/{clip_id}")
 def get_clip(clip_id: str) -> FileResponse:
+    if not _ID_RE.match(clip_id or ""):
+        raise HTTPException(status_code=404, detail="Clip not found.")
     for job in jobs.values():
         clip = next((c for c in job.get("clips", []) if c["id"] == clip_id), None)
         if clip is not None:
@@ -1128,12 +1230,14 @@ def create_download(payload: DownloadRequest, request: Request, background_tasks
             detail="Quality must be one of: Best, 1080p, 720p, 480p, 360p.",
         )
     max_size_mb = payload.max_size_mb
+    if max_size_mb is not None and max_size_mb > MAX_FILE_MB:
+        max_size_mb = float(MAX_FILE_MB)
     if max_size_mb is not None and max_size_mb <= 0:
         raise HTTPException(
             status_code=400,
             detail="Max size must be more than 0 MB, or leave it blank for no cap.",
         )
-    download_id = uuid.uuid4().hex[:16]
+    download_id = uuid.uuid4().hex
     work_dir = DOWNLOADS_DIR / download_id
     # A download is heavy work too (yt-dlp + ffmpeg merge, up to
     # 512 MB): it shares the single slot so it can never overlap a
@@ -1274,6 +1378,10 @@ def get_download(download_id: str, background_tasks: BackgroundTasks) -> FileRes
     (older than DOWNLOAD_TTL_SECONDS) are swept first and return 404.
     """
     _sweep_expired_downloads()
+    if not _ID_RE.match(download_id or ""):
+        raise HTTPException(
+            status_code=404, detail="Download link not found or expired."
+        )
     record = downloads.get(download_id)
     if record is None:
         raise HTTPException(
