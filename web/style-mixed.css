@@ -102,6 +102,26 @@ header.site-header h1 {
   background: transparent;
 }
 
+.hero-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 0.75fr;
+  gap: 32px;
+  align-items: center;
+}
+.hero-boy {
+  width: 100%;
+  max-width: 360px;
+  height: auto;
+  justify-self: center;
+  display: block;
+  border-radius: 24px;
+  box-shadow: 0 18px 44px rgba(109, 40, 217, 0.22);
+}
+@media (max-width: 760px) {
+  .hero-grid { grid-template-columns: 1fr; gap: 20px; }
+  .hero-boy { order: -1; max-width: 300px; }
+}
+
 .subtitle {
   margin: 0;
   color: var(--muted);
