@@ -22,6 +22,85 @@
   <meta name="twitter:image" content="https://manan-clipping-tool-production.up.railway.app/assets/logo.png">
   <link rel="icon" href="assets/logo.png" type="image/png">
   <link rel="stylesheet" href="style-mixed.css">
+  <style>
+    /* App-page hero (main tool page only; the shared mixed theme lives
+       in style-mixed.css, which is generated — do not add these there).
+       Compact glass banner like the store hero: green boy illustration
+       beside the headline, feature chips and specs, tool UI right below. */
+    header.site-header.app-hero {
+      margin-top: 20px;
+      padding: 24px 28px 22px;
+      background: linear-gradient(135deg, rgba(255,255,255,0.82) 0%, rgba(220,252,231,0.66) 55%, rgba(254,243,199,0.72) 100%);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      box-shadow: 0 18px 44px rgba(109, 40, 217, 0.14);
+    }
+    .app-hero-grid {
+      display: grid;
+      grid-template-columns: 1.3fr 0.7fr;
+      gap: 28px;
+      align-items: center;
+      margin-top: 14px;
+    }
+    .app-hero-eyebrow {
+      display: inline-block;
+      margin: 0;
+      padding: 4px 12px;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      border-radius: 999px;
+      color: #92400e;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .app-hero-headline {
+      margin: 10px 0 10px;
+      font-size: 2rem;
+      font-weight: 800;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+    .app-hero-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      list-style: none;
+      margin: 14px 0 0;
+      padding: 0;
+    }
+    .app-hero-chips li {
+      padding: 5px 12px;
+      background: rgba(255,255,255,0.85);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+    .app-hero-chips li:nth-child(2) { border-color: rgba(34, 197, 94, 0.55); }
+    .app-hero-chips li:nth-child(3) { border-color: rgba(245, 158, 11, 0.55); }
+    .app-hero .hero-stats { margin-top: 16px; }
+    .app-hero .stat strong { font-size: 1.4rem; }
+    .app-hero-boy {
+      width: 100%;
+      max-width: 300px;
+      height: auto;
+      justify-self: center;
+      display: block;
+      border-radius: 20px;
+      box-shadow: 0 18px 44px rgba(109, 40, 217, 0.22);
+    }
+    @media (max-width: 760px) {
+      header.site-header.app-hero { padding: 20px 18px 18px; }
+      .app-hero-grid { grid-template-columns: 1fr; gap: 16px; }
+      .app-hero-boy { order: -1; max-width: 190px; }
+      .app-hero-headline { font-size: 1.55rem; }
+      header.site-header.app-hero h1 { font-size: 1.6rem; }
+    }
+  </style>
 </head>
 <body>
   <div class="container">
@@ -52,18 +131,30 @@
     <!-- Main app (hidden until login) -->
     <div id="app-view">
 
-    <!-- 1. Header -->
-    <header class="site-header">
+    <!-- 1. Header + hero -->
+    <header class="site-header app-hero">
       <div class="brand">
         <img class="brand-logo" src="assets/logo.png" alt="Manan Clipping Tool logo" width="54" height="52">
         <h1>Manan <span class="grad-text">Clipping</span> Tool</h1>
         <button type="button" class="btn btn-secondary btn-small logout-btn hidden" id="logout-btn">Log out</button>
       </div>
-      <p class="subtitle">Make short vertical clips from a video link &mdash; or download the video itself (TikTok, Facebook, YouTube, Instagram).</p>
-      <div class="hero-stats" aria-label="Clip specifications">
-        <div class="stat"><strong>1080p</strong><span>Max quality</span></div>
-        <div class="stat"><strong>60s</strong><span>Max clip</span></div>
-        <div class="stat"><strong>&minus;15</strong><span>LUFS audio</span></div>
+      <div class="app-hero-grid">
+        <div class="app-hero-text">
+          <p class="app-hero-eyebrow">&#128081; Manan Automation</p>
+          <h2 class="app-hero-headline">Turn any video link into <span class="grad-text">short vertical clips</span></h2>
+          <p class="subtitle">Paste a TikTok, YouTube or Facebook link and get 1080&times;1920 clips with captions, hook text and a call-to-action &mdash; or download the video itself (Instagram too).</p>
+          <ul class="app-hero-chips" aria-label="Features">
+            <li>TikTok &middot; YouTube &middot; Facebook</li>
+            <li>Captions + hook text</li>
+            <li>9:16 &middot; up to 60s</li>
+          </ul>
+          <div class="hero-stats" aria-label="Clip specifications">
+            <div class="stat"><strong>1080p</strong><span>Max quality</span></div>
+            <div class="stat"><strong>60s</strong><span>Max clip</span></div>
+            <div class="stat"><strong>&minus;15</strong><span>LUFS audio</span></div>
+          </div>
+        </div>
+        <img class="app-hero-boy" src="assets/hero-boy.webp" alt="Manan green boy mascot with gold crown and headphones" width="880" height="812">
       </div>
     </header>
 
