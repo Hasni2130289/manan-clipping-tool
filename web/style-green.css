@@ -33,7 +33,7 @@
 
 * { box-sizing: border-box; }
 
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; overflow-x: clip; }
 
 body {
   margin: 0;
@@ -63,10 +63,13 @@ button, input, select { font: inherit; color: inherit; }
 
 /* ---------- Layout ---------- */
 
+/* Wide layout like the Digital Store / blog (11 Dec 2026): content
+   spans ~1440px so there are no big empty sides on desktop; the green
+   hero breaks out edge-to-edge (see index.html / about.html inline CSS). */
 .container {
-  max-width: 920px;
+  max-width: 1440px;
   margin: 0 auto;
-  padding: 0 16px 48px;
+  padding: 0 32px 48px;
 }
 
 header.site-header {
@@ -92,13 +95,31 @@ header.site-header h1 {
 }
 
 .brand-logo {
-  width: 52px;
+  width: auto;
   height: 52px;
   flex-shrink: 0;
-  object-fit: cover;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: #e8f5e9;
+  object-fit: contain;
+  background: transparent;
+}
+
+.hero-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 0.75fr;
+  gap: 32px;
+  align-items: center;
+}
+.hero-boy {
+  width: 100%;
+  max-width: 360px;
+  height: auto;
+  justify-self: center;
+  display: block;
+  border-radius: 24px;
+  box-shadow: 0 18px 44px rgba(109, 40, 217, 0.22);
+}
+@media (max-width: 760px) {
+  .hero-grid { grid-template-columns: 1fr; gap: 20px; }
+  .hero-boy { order: -1; max-width: 300px; }
 }
 
 .subtitle {
@@ -871,12 +892,10 @@ label {
 }
 
 .login-logo {
-  width: 96px;
+  width: auto;
   height: 96px;
-  object-fit: cover;
-  border-radius: 24px;
-  border: 1px solid var(--border);
-  background: #e8f5e9;
+  object-fit: contain;
+  background: transparent;
 }
 
 .login-card h1 {
@@ -1011,13 +1030,18 @@ label {
 
 /* ---------- Responsive ---------- */
 
+@media (min-width: 1100px) {
+  .highlights-grid { grid-template-columns: repeat(3, 1fr); }
+}
+
 @media (max-width: 720px) {
   body { font-size: 15px; }
+  .container { padding: 0 16px 40px; }
   header.site-header { padding-top: 26px; }
   header.site-header h1 { font-size: 1.9rem; }
   .hero-stats { gap: 22px; }
   .stat strong { font-size: 1.4rem; }
-  .brand-logo { width: 44px; height: 44px; border-radius: 10px; }
+  .brand-logo { width: auto; height: 44px; }
   .card { padding: 16px; }
   .url-form { flex-direction: column; }
   .url-form .btn { width: 100%; text-align: center; }

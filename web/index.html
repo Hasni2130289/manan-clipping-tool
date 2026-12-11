@@ -29,12 +29,18 @@
        text RIGHT so his face + pointing hand aim at the headline (never
        mirror-flip — hoodie text would read backwards), feature chips and
        specs, tool UI right below. */
+    /* Full-width green band edge-to-edge like the store/blog heroes —
+       no empty coloured sides; content padded to align with the
+       1440px page container below. */
     header.site-header.app-hero {
-      margin-top: 20px;
-      padding: 24px 28px 22px;
+      margin-top: 0;
+      width: 100vw;
+      position: relative;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 28px max(32px, calc((100vw - 1376px) / 2)) 26px;
       background: linear-gradient(120deg, #bbf7d0 0%, #86efac 48%, #4ade80 100%);
-      border: 1px solid rgba(22, 163, 74, 0.35);
-      border-radius: 24px;
+      border-bottom: 1px solid rgba(22, 163, 74, 0.35);
       box-shadow: 0 18px 44px rgba(22, 163, 74, 0.25);
     }
     .app-hero-grid {
@@ -91,7 +97,7 @@
     .app-hero .stat strong { font-size: 1.4rem; }
     .app-hero-boy {
       width: 100%;
-      max-width: 300px;
+      max-width: 340px;
       height: auto;
       justify-self: center;
       display: block;
@@ -99,7 +105,7 @@
       box-shadow: 0 18px 44px rgba(109, 40, 217, 0.22);
     }
     @media (max-width: 760px) {
-      header.site-header.app-hero { padding: 20px 18px 18px; }
+      header.site-header.app-hero { padding: 20px 16px 18px; }
       .app-hero-grid { grid-template-columns: 1fr; gap: 16px; }
       .app-hero-boy { order: -1; max-width: 190px; }
       .app-hero-headline { font-size: 1.55rem; }

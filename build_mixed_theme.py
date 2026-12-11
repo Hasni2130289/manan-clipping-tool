@@ -58,8 +58,8 @@ REPLACEMENTS = [
     # Page background: green gradient -> lavender / pink / pale gold
     ("linear-gradient(180deg, #ddf4cf 0%, #bfe8a8 45%, #83c980 100%)",
      "linear-gradient(180deg, #ede9fe 0%, #f3e8ff 35%, #fce7f3 70%, #fef3c7 100%)"),
-    # Logo tile backgrounds
-    ("background: #e8f5e9;", "background: #ede9fe;"),
+    # (Logo tile backgrounds removed 11 Dec 2026: green boy logo is
+    # transparent, no tile background in style-green.css any more.)
     # Green hover tints -> purple
     ("color: #1b5e20;", "color: #4c1d95;"),
     ("background: rgba(67, 160, 71, 0.12);", "background: rgba(124, 58, 237, 0.12);"),
@@ -197,6 +197,9 @@ def main() -> None:
     print(f"Wrote {CSS_OUT} ({CSS_OUT.stat().st_size} bytes)")
 
     login = LOGIN_HTML.read_text(encoding="utf-8")
+    if "--bg: #f3e8ff;" in login:
+        print(f"{LOGIN_HTML} already mixed palette — skipped")
+        return
     login = apply_replacements(login, LOGIN_REPLACEMENTS)
     LOGIN_HTML.write_text(login, encoding="utf-8")
     print(f"Re-skinned {LOGIN_HTML} (inline :root, same mixed palette)")

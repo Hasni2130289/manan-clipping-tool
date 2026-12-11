@@ -36,7 +36,7 @@
 
 * { box-sizing: border-box; }
 
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; overflow-x: clip; }
 
 body {
   margin: 0;
@@ -66,10 +66,13 @@ button, input, select { font: inherit; color: inherit; }
 
 /* ---------- Layout ---------- */
 
+/* Wide layout like the Digital Store / blog (11 Dec 2026): content
+   spans ~1440px so there are no big empty sides on desktop; the green
+   hero breaks out edge-to-edge (see index.html / about.html inline CSS). */
 .container {
-  max-width: 920px;
+  max-width: 1440px;
   margin: 0 auto;
-  padding: 0 16px 48px;
+  padding: 0 32px 48px;
 }
 
 header.site-header {
@@ -1030,8 +1033,13 @@ label {
 
 /* ---------- Responsive ---------- */
 
+@media (min-width: 1100px) {
+  .highlights-grid { grid-template-columns: repeat(3, 1fr); }
+}
+
 @media (max-width: 720px) {
   body { font-size: 15px; }
+  .container { padding: 0 16px 40px; }
   header.site-header { padding-top: 26px; }
   header.site-header h1 { font-size: 1.9rem; }
   .hero-stats { gap: 22px; }
