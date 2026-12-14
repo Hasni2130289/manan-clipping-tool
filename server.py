@@ -365,7 +365,8 @@ async def security_headers(request: Request, call_next):
 
     Added after CORS so it is outermost and also covers 401s.
     CSP allows the app's own inline styles/scripts (login page) and
-    remote thumbnails, but no external scripts/objects; frame-ancestors
+    remote thumbnails and the first-party Manan visitor counter
+    (onlinestore.manansmm.com/track.js) only; no other external scripts/objects; frame-ancestors
     'self' stops other sites embedding the tool (clickjacking)."""
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -376,9 +377,9 @@ async def security_headers(request: Request, call_next):
     )
     response.headers.setdefault(
         "Content-Security-Policy",
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "default-src 'self'; script-src 'self' 'unsafe-inline' https://onlinestore.manansmm.com; "
         "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; "
-        "media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; "
+        "media-src 'self' blob:; connect-src 'self' https://onlinestore.manansmm.com; font-src 'self' data:; "
         "object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
     )
     if request.url.path.startswith("/api/"):
